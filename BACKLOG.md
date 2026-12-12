@@ -11,10 +11,13 @@ Both paths build a new grid that follows the skill rules. They differ in where t
    - With an image, the shape, parts and proportions are copied as closely as the grid allows.
      No measured size is taken from the image; every size comes from the chosen chain.
    - Works with text only, without any image.
-2. **Measure-first grid (from an existing logo).** The sizes are measured from the image
-   (`measure_image.py`), each one is snapped to the nearest grid token, and the difference is
-   shown in percent.
+2. **Measure-first grid (from an existing logo).** The image is the source of truth for the
+   shape. Sizes are measured from it (`measure_image.py`, `geom.py fit-circle`), each one is
+   snapped to the nearest grid token, and the difference is shown in percent. The spec is the
+   gridded form of that image, so this path behaves like `trace` mode, with rounding.
    - Input: an image only.
+   - If one size is too far from any token, keep it off the grid and warn, instead of forcing
+     it. The grid-first rule is weaker in this path, and the report should say so.
    - `trace` mode is only for an exact copy.
 
 What is needed:
