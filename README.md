@@ -9,6 +9,20 @@ Every run delivers three files from the same spec:
 - `construction.svg`: a construction sheet with every circle, line and measurement the logo was built from.
 - `coloring.html`: an interactive coloring page, the logo split into closed areas.
 
+## Example: Tri Band
+
+A three-band mark on the golden grid. Source: [assets/example-tri-band.json](assets/example-tri-band.json).
+
+| Logo | Construction sheet |
+|---|---|
+| ![Tri Band logo](assets/example-tri-band-logo.png) | ![Tri Band construction](assets/example-tri-band-construction.png) |
+
+The coloring page, with the original colours filled in:
+
+![Tri Band coloring page](assets/example-tri-band-coloring.jpg)
+
+The box is 1 : 1.142, close to but not exactly 1 : φ. The report says so.
+
 ## Keywords
 
 golden ratio logo · golden grid · logo grid · geometric logo construction · Fibonacci logo ·
@@ -33,7 +47,7 @@ circle grid logo · SVG logo generator · logo from image · optical spacing · 
 | `scripts/coloring_page.py` | Spec → coloring page |
 | `scripts/measure_image.py` | Reference image → box, ratio, colours, measuring grid |
 | `references/` | Grid choices and the math behind each function |
-| `assets/` | Example specs |
+| `assets/` | Example specs and preview images |
 
 ## Test
 
