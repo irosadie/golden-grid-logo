@@ -1,0 +1,913 @@
+#!/usr/bin/env python3
+"""Render a logo and its construction sheet from one JSON spec, and check the geometry.
+
+Usage: python3 golden_logo.py spec.json --out OUTDIR
+
+Spec (logo units, y grows downward):
+{
+  "name": "Brand",
+  "shapes": [
+    {"id": "stem", "points": [[x, y], ...], "radii": 13 | [r0, r1, ...]},   # polygon, rounded corners
+    {"id": "dot", "type": "circle", "center": [x, y], "r": 21},
+    {"id": "hook", "type": "arc", "center": [x, y], "r": 110, "inner": 42, "from": 0, "to": 128.17,
+     "lead": 220, "radii": 10},              # ring segment with exact arcs; lead = straight stem
+    {"id": "eye", "type": "ellipse", "center": [x, y], "rx": 55, "ry": 34, "rotate": 0},
+    {"id": "ring", "type": "circle", "center": [x, y], "r": 89,
+     "holes": [{"type": "circle", "center": [x, y], "r": 55}]}             # holes: any shape type
+  ],
+  each shape may have "fill": "#hex" | {"colors": [c1, c2, ...], "from": [x, y], "to": [x, y]}
+  and "overlay": {"points": [...], "fill": "#hex"} (a second tone clipped to the shape)
+
+  "grids": ["edges", "box", "phi", "spiral", "square", "diagonal"],  # corner circles always drawn
+  "square_grid": {"unit": 21, "origin": [x, y]},     # for "square"; default unit ~ size/13, origin = box corner
+  "rings": {"center": [x, y], "radii": [21, 34, 55]},
+  "construction": {"circles": [[x, y, r], ...], "ellipses": [[x, y, rx, ry, rot], ...],
+                   "lines": [[x1, y1, x2, y2], ...]},  # the guides the logo was built from
+  "reference": {"image": "ref.png", "x": 0, "y": 0, "width": 212, "height": 343, "opacity": 0.35},
+  "clear_space": 89,
+  "levels": {"cap": y, "x": y, "baseline": y, "descender": y},   # named lines on the sheet
+  "trace": false,     # true only for an exact copy: silences the "off the golden grid" warning
+  "spacing": {...},   # optional, see spacing.py; give the shapes of one letter the same "element"
+  "palette": ["#hex", ...],                           # extra swatches for coloring_page.py
+  "wordmark": {"text": "Brand", "font": "/path.ttf", "cap_height": 81, "gap": 50, "fill": "#hex"}
+}
+A round bowl is one polygon vertex where its two tangent edges meet, with a large radius.
+Compute positions with geom.py (tangent circles, intersections, golden cuts), not by eye.
+"""
+import argparse
+import base64
+import json
+import math
+import os
+import re
+import sys
+from xml.sax.saxutils import escape
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import geom  # noqa: E402
+import spacing  # noqa: E402
+
+PHI = geom.PHI
+FIB = geom.FIB
+GUIDE, GREY, INK, TEAL = "#E8743B", "#64748B", "#0F172A", "#0F766E"
+SPACE = "#BE185D"     # spacing marks between elements
+
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1])
+
+
+def unit(v):
+    n = math.hypot(*v)
+    return (v[0] / n, v[1] / n)
+
+
+def n2(v):
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+# ---------------------------------------------------------------- shapes
+def round_polygon(shape, warnings):
+    """Return (path data, corner circles, straight edges, outline polyline)."""
+    pts = [tuple(p) for p in shape["points"]]
+    radii = shape.get("radii", 0)
+    n = len(pts)
+    if not isinstance(radii, list):
+        radii = [radii] * n
+    if len(radii) != n:
+        raise SystemExit(f"{shape.get('id')}: {n} points but {len(radii)} radii")
+    corners = []
+    for i in range(n):
+        p0, p1, p2 = pts[i - 1], pts[i], pts[(i + 1) % n]
+        a, b = unit(sub(p0, p1)), unit(sub(p2, p1))
+        th = math.acos(max(-1.0, min(1.0, a[0] * b[0] + a[1] * b[1])))
+        r = radii[i]
+        if r <= 0 or th < 1e-6 or math.pi - th < 1e-6:
+            corners.append(dict(s=p1, e=p1, r=0, d=0, c=None, sweep=0))
+            continue
+        d = r / math.tan(th / 2)
+        bis = unit((a[0] + b[0], a[1] + b[1]))
+        dist = r / math.sin(th / 2)
+        turn = (p1[0] - p0[0]) * (p2[1] - p1[1]) - (p1[1] - p0[1]) * (p2[0] - p1[0])
+        corners.append(dict(
+            s=(p1[0] + a[0] * d, p1[1] + a[1] * d),
+            e=(p1[0] + b[0] * d, p1[1] + b[1] * d),
+            c=(p1[0] + bis[0] * dist, p1[1] + bis[1] * dist),
+            r=r, d=d, sweep=1 if turn > 0 else 0))
+    for i in range(n):
+        j = (i + 1) % n
+        length = math.dist(pts[i], pts[j])
+        need = corners[i]["d"] + corners[j]["d"]
+        if need > length + 0.01:
+            warnings.append(f"{shape.get('id')}: radii at points {i} and {j} overlap "
+                            f"(need {need:.1f}, edge is {length:.1f}); use a smaller radius")
+
+    d = f"M{n2(corners[0]['s'][0])} {n2(corners[0]['s'][1])}"
+    outline, edges = [], []
+    for i, c in enumerate(corners):
+        if i:
+            d += f"L{n2(c['s'][0])} {n2(c['s'][1])}"
+        if c["r"]:
+            d += f"A{n2(c['r'])} {n2(c['r'])} 0 0 {c['sweep']} {n2(c['e'][0])} {n2(c['e'][1])}"
+            a0 = math.atan2(c["s"][1] - c["c"][1], c["s"][0] - c["c"][0])
+            a1 = math.atan2(c["e"][1] - c["c"][1], c["e"][0] - c["c"][0])
+            delta = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+            outline += [(c["c"][0] + c["r"] * math.cos(a0 + delta * k / 48),
+                         c["c"][1] + c["r"] * math.sin(a0 + delta * k / 48)) for k in range(49)]
+        else:
+            outline.append(c["s"])
+        nxt = corners[(i + 1) % n]
+        if math.dist(c["e"], nxt["s"]) > 1:
+            edges.append((c["e"], nxt["s"], shape.get("id")))
+    return d + "Z", [c for c in corners if c["r"]], edges, outline
+
+
+def arc_band(shape, warnings):
+    """A ring segment with exact arcs, for hooks and open curves: {"type": "arc", "center", "r" (outer),
+    "inner", "from", "to" (degrees, clockwise on screen from the +x axis), "lead" (straight stem before
+    the start, 0 for none), "radii" (one corner radius)}."""
+    (cx, cy), R, r = shape["center"], shape["r"], shape["inner"]
+    a0, a1 = math.radians(shape["from"]), math.radians(shape["to"])
+    lead, k = shape.get("lead", 0), shape.get("radii", 0)
+    at = lambda rad, a: (cx + rad * math.cos(a), cy + rad * math.sin(a))
+    move = lambda p, v, s: (p[0] + v[0] * s, p[1] + v[1] * s)
+    out_u, fwd = (math.cos(a0), math.sin(a0)), (-math.sin(a0), math.cos(a0))
+    if not 0 < r < R or a1 <= a0 or k * 2 > R - r:
+        raise SystemExit(f"{shape.get('id')}: an arc needs 0 < inner < r, from < to and radii <= half the band")
+
+    def end_corner(angle, sign, outer):
+        """(tangent point on the arc, its angle, tangent point on the radial cut, centre)"""
+        rad, dist = (R, R - k) if outer else (r, r + k)
+        d = math.asin(k / dist) if k else 0.0
+        return at(rad, angle + sign * d), angle + sign * d, at(dist * math.cos(d), angle), at(dist, angle + sign * d)
+
+    cmds, outline, edges, corners = [], [], [], []
+    pos = [None]
+
+    def start(p):
+        cmds.append(f"M{n2(p[0])} {n2(p[1])}")
+        outline.append(p)
+        pos[0] = p
+
+    def line(p):
+        if math.dist(pos[0], p) > 1:
+            edges.append((pos[0], p, shape.get("id")))
+        cmds.append(f"L{n2(p[0])} {n2(p[1])}")
+        outline.append(p)
+        pos[0] = p
+
+    def arc(c, rad, p, sweep=1, fillet=False):
+        s = pos[0]
+        b0 = math.atan2(s[1] - c[1], s[0] - c[0])
+        delta = (math.atan2(p[1] - c[1], p[0] - c[0]) - b0) % (2 * math.pi)
+        if not sweep:
+            delta -= 2 * math.pi
+        cmds.append(f"A{n2(rad)} {n2(rad)} 0 {1 if abs(delta) > math.pi else 0} {sweep} {n2(p[0])} {n2(p[1])}")
+        outline.extend((c[0] + rad * math.cos(b0 + delta * i / 60), c[1] + rad * math.sin(b0 + delta * i / 60))
+                       for i in range(1, 61))
+        if fillet:
+            corners.append(dict(s=s, e=p, c=c, r=rad, d=rad, sweep=sweep))
+        pos[0] = p
+
+    o1, i1 = end_corner(a1, -1, True), end_corner(a1, -1, False)
+    if lead:
+        qo, qi = move(at(R, a0), fwd, -lead), move(at(r, a0), fwd, -lead)
+        start(move(qo, out_u, -k))
+        if k:
+            arc(move(move(qo, out_u, -k), fwd, k), k, move(qo, fwd, k), fillet=True)
+        line(at(R, a0))
+    else:
+        o0, i0 = end_corner(a0, 1, True), end_corner(a0, 1, False)
+        start(o0[2])
+        if k:
+            arc(o0[3], k, o0[0], fillet=True)
+    arc((cx, cy), R, o1[0])
+    if k:
+        arc(o1[3], k, o1[2], fillet=True)
+    line(i1[2])
+    if k:
+        arc(i1[3], k, i1[0], fillet=True)
+    if lead:
+        arc((cx, cy), r, at(r, a0), sweep=0)
+        line(move(qi, fwd, k))
+        if k:
+            arc(move(move(qi, out_u, k), fwd, k), k, move(qi, out_u, k), fillet=True)
+        line(move(qo, out_u, -k))
+    else:
+        arc((cx, cy), r, i0[0], sweep=0)
+        if k:
+            arc(i0[3], k, i0[2], fillet=True)
+        line(o0[2])
+    return "".join(cmds) + "Z", corners, edges, outline
+
+
+def shape_kind(shape):
+    if "type" in shape:
+        return shape["type"]
+    if "rx" in shape:
+        return "ellipse"
+    if "r" in shape and "center" in shape:
+        return "circle"
+    return "polygon"
+
+
+def render_shape(shape, warnings, sid=None):
+    """dict(d, corners, edges, outline, holes, curves, evenodd) for any shape type."""
+    sid = sid or shape.get("id", "shape")
+    kind = shape_kind(shape)
+    curves = []
+    if kind == "polygon":
+        d, corners, edges, outline = round_polygon(dict(shape, id=sid), warnings)
+    elif kind == "arc":
+        d, corners, edges, outline = arc_band(dict(shape, id=sid), warnings)
+        curves += [("circle", tuple(shape["center"]), shape["r"], "part"),      # guides only: not a full ring
+                   ("circle", tuple(shape["center"]), shape["inner"], "part")]
+    elif kind == "circle":
+        (cx, cy), r = shape["center"], shape["r"]
+        d = (f"M{n2(cx - r)} {n2(cy)}A{n2(r)} {n2(r)} 0 1 0 {n2(cx + r)} {n2(cy)}"
+             f"A{n2(r)} {n2(r)} 0 1 0 {n2(cx - r)} {n2(cy)}Z")
+        outline = [(cx + r * math.cos(k * math.pi / 90), cy + r * math.sin(k * math.pi / 90)) for k in range(180)]
+        corners, edges = [], []
+        curves.append(("circle", (cx, cy), r))
+    elif kind == "ellipse":
+        c, rx, ry, rot = tuple(shape["center"]), shape["rx"], shape["ry"], shape.get("rotate", 0)
+        a, b = geom.ellipse_point(c, rx, ry, rot, 0), geom.ellipse_point(c, rx, ry, rot, math.pi)
+        d = (f"M{n2(a[0])} {n2(a[1])}A{n2(rx)} {n2(ry)} {n2(rot)} 1 1 {n2(b[0])} {n2(b[1])}"
+             f"A{n2(rx)} {n2(ry)} {n2(rot)} 1 1 {n2(a[0])} {n2(a[1])}Z")
+        outline = [geom.ellipse_point(c, rx, ry, rot, k * math.pi / 90) for k in range(180)]
+        corners, edges = [], []
+        curves.append(("ellipse", c, rx, ry, rot))
+    else:
+        raise SystemExit(f"{sid}: unknown shape type {kind}")
+    holes = []
+    for k, h in enumerate(shape.get("holes", [])):
+        hr = render_shape(dict(h, holes=[]), warnings, f"{sid}-hole{k}")
+        d += hr["d"]
+        corners += hr["corners"]
+        edges += hr["edges"]
+        curves += hr["curves"]
+        holes.append(hr["outline"])
+    return dict(d=d, corners=corners, edges=edges, outline=outline, holes=holes, curves=curves,
+                evenodd=bool(holes), kind=kind)
+
+
+def inside(p, poly):
+    x, y = p
+    hit = False
+    for i in range(len(poly)):
+        (x1, y1), (x2, y2) = poly[i - 1], poly[i]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            hit = not hit
+    return hit
+
+
+def filled_test(rendered):
+    def filled(p):
+        return any(inside(p, r["outline"]) and not any(inside(p, h) for h in r["holes"]) for r in rendered)
+    return filled
+
+
+def bbox(points):
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def paint(shape, outline, idx, defs):
+    fill = shape.get("fill", INK)
+    if isinstance(fill, str):
+        return fill
+    x0, y0, x1, y1 = bbox(outline)
+    a = fill.get("from", [x0, y0])
+    b = fill.get("to", [x0, y1])
+    colors = fill["colors"]
+    stops = "".join(f'<stop offset="{n2(k / (len(colors) - 1))}" stop-color="{c}"/>'
+                    for k, c in enumerate(colors))
+    defs.append(f'<linearGradient id="g{idx}" gradientUnits="userSpaceOnUse" x1="{n2(a[0])}" '
+                f'y1="{n2(a[1])}" x2="{n2(b[0])}" y2="{n2(b[1])}">{stops}</linearGradient>')
+    return f"url(#g{idx})"
+
+
+def logo_body(shapes, rendered):
+    defs, body = [], []
+    for i, (shape, r) in enumerate(zip(shapes, rendered)):
+        rule = ' fill-rule="evenodd"' if r["evenodd"] else ""
+        body.append(f'<path d="{r["d"]}"{rule} fill="{paint(shape, r["outline"], i, defs)}"/>')
+        over = shape.get("overlay")
+        if over:
+            clip = ' clip-rule="evenodd"' if r["evenodd"] else ""
+            defs.append(f'<clipPath id="c{i}"><path d="{r["d"]}"{clip}/></clipPath>')
+            pts = " ".join(f"{n2(x)},{n2(y)}" for x, y in over["points"])
+            body.append(f'<polygon points="{pts}" fill="{over["fill"]}" clip-path="url(#c{i})"/>')
+    return f"<defs>{''.join(defs)}</defs>", "".join(body)
+
+
+# ---------------------------------------------------------------- checks
+def parallel_measures(edges, filled):
+    """Perpendicular distance between each edge and its nearest parallel neighbour on both sides."""
+    found = {}
+    for i, (p1, p2, _) in enumerate(edges):
+        u = unit(sub(p2, p1))
+        if u[0] < -1e-9 or (abs(u[0]) <= 1e-9 and u[1] < 0):
+            u = (-u[0], -u[1])
+        nv = (-u[1], u[0])
+        off = nv[0] * p1[0] + nv[1] * p1[1]
+        span = sorted((u[0] * p[0] + u[1] * p[1]) for p in (p1, p2))
+        near = {}
+        for j, (q1, q2, _) in enumerate(edges):
+            if i == j:
+                continue
+            v = unit(sub(q2, q1))
+            if abs(u[0] * v[1] - u[1] * v[0]) > math.sin(math.radians(0.5)):
+                continue
+            other = sorted((u[0] * q[0] + u[1] * q[1]) for q in (q1, q2))
+            lo, hi = max(span[0], other[0]), min(span[1], other[1])
+            if hi - lo < max(3.0, 0.1 * min(span[1] - span[0], other[1] - other[0])):
+                continue
+            dist = nv[0] * (q1[0] + q2[0]) / 2 + nv[1] * (q1[1] + q2[1]) / 2 - off
+            if abs(dist) < 0.5:
+                continue
+            side = dist > 0
+            if side not in near or abs(dist) < abs(near[side][0]):
+                near[side] = (dist, j, (lo + hi) / 2, hi - lo)
+        for dist, j, mid, overlap in near.values():
+            samples = []
+            for k in (0.2, 0.5, 0.8):
+                o = off + dist * k
+                samples.append(filled((u[0] * mid + nv[0] * o, u[1] * mid + nv[1] * o)))
+            kind = "thickness" if all(samples) else "gap" if not any(samples) else None
+            # a distance far beyond the shared run is the length of a bar, not its thickness
+            if kind == "thickness" and abs(dist) > 2 * overlap:
+                continue
+            if kind:
+                found[frozenset((i, j))] = (kind, abs(dist), edges[i][2], edges[j][2])
+    return list(found.values())
+
+
+def circle_measures(circles, filled, size):
+    """Thickness or gap along the shortest segment between two circle boundaries."""
+    out = []
+    for i in range(len(circles)):
+        for j in range(i + 1, len(circles)):
+            (c1, r1, l1), (c2, r2, l2) = circles[i], circles[j]
+            d = math.dist(c1, c2)
+            if d < 0.5:
+                a, b = sorted((r1, r2))
+                p, q = (c1[0] + a, c1[1]), (c1[0] + b, c1[1])
+            elif d >= r1 + r2:
+                u = unit(sub(c2, c1))
+                p, q = (c1[0] + u[0] * r1, c1[1] + u[1] * r1), (c2[0] - u[0] * r2, c2[1] - u[1] * r2)
+            elif d + min(r1, r2) <= max(r1, r2):
+                (cb, rb), (cs, rs) = sorted(((c1, r1), (c2, r2)), key=lambda t: -t[1])
+                u = unit(sub(cs, cb))
+                p, q = (cs[0] + u[0] * rs, cs[1] + u[1] * rs), (cb[0] + u[0] * rb, cb[1] + u[1] * rb)
+            else:
+                continue
+            length = math.dist(p, q)
+            if length < 0.5 or length > size * 0.5:
+                continue
+            samples = [filled((p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k)) for k in (0.2, 0.5, 0.8)]
+            kind = "thickness" if all(samples) else "gap" if not any(samples) else None
+            if kind:
+                out.append((kind, length, l1, l2))
+    return out
+
+
+def ellipse_wall(outer, inner, samples=360):
+    """(min, max) distance from the outer ellipse to the inner one, sampled along the outer."""
+    (c1, rx1, ry1, rot1), (c2, rx2, ry2, rot2) = outer, inner
+    ins = [geom.ellipse_point(c2, rx2, ry2, rot2, k * 2 * math.pi / samples) for k in range(samples)]
+    walls = [min(math.dist(geom.ellipse_point(c1, rx1, ry1, rot1, k * 2 * math.pi / samples), q) for q in ins)
+             for k in range(0, samples, 3)]
+    return min(walls), max(walls)
+
+
+def distinct(values, tol=0.6):
+    out = []
+    for v in sorted(values):
+        if not out or v - out[-1] > tol:
+            out.append(v)
+    return out
+
+
+# ---------------------------------------------------------------- drawing helpers
+def glyph_contours(glyphs, name, matrix):
+    """A glyph as closed polylines, for measuring the space between letters."""
+    from fontTools.pens.basePen import BasePen
+    from fontTools.pens.transformPen import TransformPen
+
+    class Flatten(BasePen):
+        def __init__(self):
+            super().__init__(glyphs)
+            self.contours, self.current = [], []
+
+        def _moveTo(self, p):
+            self.current = [p]
+
+        def _lineTo(self, p):
+            self.current.append(p)
+
+        def _curveToOne(self, p1, p2, p3):
+            p0 = self.current[-1]
+            for k in range(1, 13):
+                t, u = k / 12, 1 - k / 12
+                self.current.append(tuple(u ** 3 * p0[i] + 3 * u * u * t * p1[i] + 3 * u * t * t * p2[i]
+                                          + t ** 3 * p3[i] for i in (0, 1)))
+
+        def _closePath(self):
+            if len(self.current) > 2:
+                self.contours.append(self.current)
+            self.current = []
+
+        _endPath = _closePath
+
+    pen = Flatten()
+    glyphs[name].draw(TransformPen(pen, matrix))
+    return pen.contours
+
+
+def wordmark(cfg, cx, top):
+    """Outline the text so the logo does not depend on an installed font.
+
+    Returns (svg, box, report lines, warnings). The space between letters is measured optically
+    (spacing.py). "kerning": "optical" evens it out; "optical_gap" sets the target.
+    "gap" is the distance from the mark to the top of the capitals.
+    """
+    nothing = ("", None, [], [])
+    try:
+        from fontTools.pens.boundsPen import BoundsPen
+        from fontTools.pens.svgPathPen import SVGPathPen
+        from fontTools.pens.transformPen import TransformPen
+        from fontTools.ttLib import TTFont
+    except ImportError:
+        print("WARNING: fontTools is not installed; wordmark skipped")
+        return nothing
+    if not os.path.exists(cfg["font"]):
+        print(f"WARNING: font not found: {cfg['font']}; wordmark skipped")
+        return nothing
+    font = TTFont(cfg["font"], fontNumber=cfg.get("font_number", 0))
+    glyphs, cmap, hmtx = font.getGlyphSet(), font.getBestCmap(), font["hmtx"]
+    text_ = cfg["text"]
+    missing = [ch for ch in text_ + "H" if ord(ch) not in cmap]
+    if missing:
+        raise SystemExit(f"font has no glyph for: {''.join(missing)}")
+
+    def top_of(ch):
+        probe = BoundsPen(glyphs)
+        glyphs[cmap[ord(ch)]].draw(probe)
+        return probe.bounds[3]
+
+    scale = cfg["cap_height"] / top_of("H")
+    baseline = top + cfg.get("gap", 50) + cfg["cap_height"]
+    xs, x = [], 0.0
+    for ch in text_:
+        xs.append(x)
+        x += hmtx[cmap[ord(ch)]][0] * scale
+    width = x
+    zone = top_of("x") * scale if any(c.islower() for c in text_) and ord("x") in cmap else cfg["cap_height"]
+
+    words, current = [], []
+    for i, ch in enumerate(text_ + " "):
+        if ch == " ":
+            if current:
+                words.append(current)
+            current = []
+        else:
+            current.append(i)
+
+    def measure_word(word):
+        shapes, rendered = [], []
+        for i in word:
+            matrix = (scale, 0, 0, -scale, xs[i], baseline)
+            for poly in glyph_contours(glyphs, cmap[ord(text_[i])], matrix):
+                shapes.append({"id": f"c{len(shapes)}", "element": f"{i:02d}{text_[i]}"})
+                rendered.append({"outline": poly, "holes": []})
+        if not shapes:
+            return None
+        return spacing.measure(shapes, rendered, {"band": [baseline - zone, baseline], "symbol": []},
+                               cfg.get("optical_gap"))
+
+    report, warnings, carried = [], [], 0.0
+    for word in words:
+        for i in word:
+            xs[i] += carried
+        found = measure_word(word) if len(word) > 1 else None
+        if not found:
+            continue
+        if cfg.get("kerning") == "optical":
+            last = 0.0
+            for i in word:
+                last = found["moves"].get(f"{i:02d}{text_[i]}", last)
+                xs[i] += last
+            carried += last
+            width += last
+            found = measure_word(word)
+        report.append("wordmark spacing, optical/box: " + ", ".join(
+            f"{p['a']['name'][2:]}{p['b']['name'][2:]} {spacing.n1(p['optical'])}/{spacing.n1(p['box'])}"
+            for p in found["pairs"]))
+        off = [p for p in found["pairs"] if abs(p["optical"] - found["target"]) > found["tolerance"]]
+        if off:
+            warnings.append(f"uneven letter spacing in the wordmark (target {spacing.n1(found['target'])}): "
+                            + ", ".join(f"{p['a']['name'][2:]}{p['b']['name'][2:]} {spacing.n1(p['optical'])}"
+                                        for p in off)
+                            + ('' if cfg.get("kerning") == "optical" else '  ("kerning": "optical" evens it)'))
+
+    ratio = cfg.get("gap", 50) / cfg["cap_height"]
+    report.append(f"mark to wordmark: {n2(cfg.get('gap', 50))} = {ratio:.2f} x cap height")
+    if not 0.97 / PHI ** 2 <= ratio <= 1.03 * PHI:
+        warnings.append(f"the gap from mark to wordmark is {ratio:.2f} x the cap height; "
+                        f"keep it between {1 / PHI ** 2:.2f} and {PHI:.2f} x")
+
+    left, out = cx - width / 2, []
+    for ch, gx in zip(text_, xs):
+        pen = SVGPathPen(glyphs)
+        glyphs[cmap[ord(ch)]].draw(TransformPen(pen, (scale, 0, 0, -scale, left + gx, baseline)))
+        out.append(f'<path d="{pen.getCommands()}"/>')
+    box = (left, top, left + width, baseline + cfg["cap_height"] * 0.3)
+    return f'<g fill="{cfg.get("fill", INK)}">{"".join(out)}</g>', box, report, warnings
+
+
+def golden_spiral(box, stroke):
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    portrait = h >= w
+    long_side = max(w, h, min(w, h) * PHI)
+    short_side = long_side / PHI
+    x, y, rw, rh = 0.0, 0.0, long_side, short_side
+    out, arcs = [], ""
+    for i in range(9):
+        k = i % 4
+        s = rh if k in (0, 2) else rw
+        if k == 0:
+            sq, start, end = (x, y), (x, y + s), (x + s, y)
+            x, rw = x + s, rw - s
+        elif k == 1:
+            sq, start, end = (x, y), (x, y), (x + s, y + s)
+            y, rh = y + s, rh - s
+        elif k == 2:
+            sq, start, end = (x + rw - s, y), (x + rw, y), (x + rw - s, y + s)
+            rw -= s
+        else:
+            sq, start, end = (x, y + rh - s), (x + rw, y + rh), (x, y + rh - s)
+            rh -= s
+        out.append(f'<rect x="{n2(sq[0])}" y="{n2(sq[1])}" width="{n2(s)}" height="{n2(s)}" '
+                   f'fill="none" stroke="{GREY}" stroke-width="{n2(stroke * 0.7)}"/>')
+        arcs += f"M{n2(start[0])} {n2(start[1])}A{n2(s)} {n2(s)} 0 0 1 {n2(end[0])} {n2(end[1])}"
+    out.append(f'<path d="{arcs}" fill="none" stroke="{GUIDE}" stroke-width="{n2(stroke)}"/>')
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    if portrait:
+        move = f"translate({n2(cx + short_side / 2)} {n2(cy - long_side / 2)}) rotate(90)"
+    else:
+        move = f"translate({n2(cx - long_side / 2)} {n2(cy - short_side / 2)})"
+    return f'<g transform="{move}" opacity="0.75">{"".join(out)}</g>'
+
+
+def svg(viewbox, inner, label, square=False, px=1000, even=False):
+    x, y, w, h = viewbox
+    if even:        # deliverables: even offsets and sizes, shown at their own size
+        x1, y1 = 2 * math.ceil((x + w - 0.1) / 2), 2 * math.ceil((y + h - 0.1) / 2)
+        x, y = 2 * math.floor((x + 0.1) / 2), 2 * math.floor((y + 0.1) / 2)
+        w, h = x1 - x, y1 - y
+        px = max(w, h)
+    if square:
+        side = max(w, h)
+        x, y, w, h = x - (side - w) / 2, y - (side - h) / 2, side, side
+    scale = px / max(w, h)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{n2(x)} {n2(y)} {n2(w)} {n2(h)}" '
+            f'width="{n2(w * scale)}" height="{n2(h * scale)}" role="img" aria-label="{escape(label)}">\n'
+            f'<rect x="{n2(x)}" y="{n2(y)}" width="{n2(w)}" height="{n2(h)}" fill="#FFFFFF"/>\n'
+            f"{inner}\n</svg>\n")
+
+
+def circle(c, r, color, width, dash=""):
+    extra = f' stroke-dasharray="{dash}"' if dash else ""
+    return (f'<circle cx="{n2(c[0])}" cy="{n2(c[1])}" r="{n2(r)}" fill="none" stroke="{color}" '
+            f'stroke-width="{n2(width)}"{extra}/>')
+
+
+def ellipse(c, rx, ry, rot, color, width, dash=""):
+    extra = f' stroke-dasharray="{dash}"' if dash else ""
+    return (f'<ellipse cx="{n2(c[0])}" cy="{n2(c[1])}" rx="{n2(rx)}" ry="{n2(ry)}" '
+            f'transform="rotate({n2(rot)} {n2(c[0])} {n2(c[1])})" fill="none" stroke="{color}" '
+            f'stroke-width="{n2(width)}"{extra}/>')
+
+
+def line(a, b, color, width, dash=""):
+    extra = f' stroke-dasharray="{dash}"' if dash else ""
+    return (f'<line x1="{n2(a[0])}" y1="{n2(a[1])}" x2="{n2(b[0])}" y2="{n2(b[1])}" stroke="{color}" '
+            f'stroke-width="{n2(width)}"{extra}/>')
+
+
+def text(x, y, s, size, color=INK, bold=False):
+    weight = ' font-weight="bold"' if bold else ""
+    return (f'<text x="{n2(x)}" y="{n2(y)}" font-family="Arial,sans-serif" font-size="{n2(size)}"'
+            f'{weight} fill="{color}">{escape(s)}</text>')
+
+
+def reference_image(ref, spec_dir, warnings):
+    path = ref["image"] if os.path.isabs(ref["image"]) else os.path.join(spec_dir, ref["image"])
+    if not os.path.exists(path):
+        warnings.append(f"reference image not found: {path}")
+        return ""
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    mime = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png", "webp": "webp", "gif": "gif"}.get(ext, "png")
+    with open(path, "rb") as fh:
+        data = base64.b64encode(fh.read()).decode()
+    return (f'<image href="data:image/{mime};base64,{data}" x="{n2(ref.get("x", 0))}" y="{n2(ref.get("y", 0))}" '
+            f'width="{n2(ref["width"])}" height="{n2(ref["height"])}" opacity="{ref.get("opacity", 0.35)}" '
+            f'preserveAspectRatio="none"/>')
+
+
+def square_unit(spec, size):
+    cfg = spec.get("square_grid", {})
+    return cfg.get("unit") or 2 * geom.snap_fib(size / 26)
+
+
+# ---------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("spec")
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args()
+    with open(args.spec, encoding="utf-8") as fh:
+        spec = json.load(fh)
+    spec_dir = os.path.dirname(os.path.abspath(args.spec))
+    shapes = spec["shapes"]
+    name = spec.get("name", "Logo")
+    warnings = []
+    rendered = [render_shape(s, warnings) for s in shapes]
+    filled = filled_test(rendered)
+    box = bbox([p for r in rendered for p in r["outline"]])
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    size = max(w, h)
+    clear = spec.get("clear_space", 2 * round(size * 0.118))
+    defs, body = logo_body(shapes, rendered)
+
+    # ---- logo
+    os.makedirs(args.out, exist_ok=True)
+    mark, full, text_report = "", box, []
+    if spec.get("wordmark"):
+        mark, wbox, text_report, text_warnings = wordmark(spec["wordmark"], (x0 + x1) / 2, y1)
+        warnings += text_warnings
+        if wbox:
+            full = bbox([(x0, y0), (x1, y1), wbox[:2], wbox[2:]])
+    view = (full[0] - clear, full[1] - clear, full[2] - full[0] + 2 * clear, full[3] - full[1] + 2 * clear)
+    icon_view = (x0 - clear, y0 - clear, w + 2 * clear, h + 2 * clear)
+    even = spec.get("even", True)
+    files = {"icon.svg": svg(icon_view, defs + body, name, even=even),
+             "logo-preview.svg": svg(view, defs + body + mark, name, square=True)}
+    files["logo.svg"] = (svg(view, defs + body + mark, name, even=even) if mark
+                         else svg(icon_view, defs + body, name, even=even))
+
+    # ---- construction sheet
+    grids = spec.get("grids", ["edges", "box"])
+    stroke, font = size / 500, size / 45
+    g = [defs]
+    if spec.get("reference"):
+        g.append(reference_image(spec["reference"], spec_dir, warnings))
+    g.append(f'<g opacity="0.18">{body}</g>')
+    if "square" in grids:
+        unit_ = square_unit(spec, size)
+        ox, oy = spec.get("square_grid", {}).get("origin", [x0, y0])
+        lo_x, hi_x, lo_y, hi_y = x0 - clear, x1 + clear, y0 - clear, y1 + clear
+        k = math.ceil((lo_x - ox) / unit_)
+        while ox + k * unit_ <= hi_x:
+            g.append(line((ox + k * unit_, lo_y), (ox + k * unit_, hi_y), "#CBD5E1", stroke * 0.7))
+            k += 1
+        k = math.ceil((lo_y - oy) / unit_)
+        while oy + k * unit_ <= hi_y:
+            g.append(line((lo_x, oy + k * unit_), (hi_x, oy + k * unit_), "#CBD5E1", stroke * 0.7))
+            k += 1
+        g.append(text(lo_x + font * 0.3, lo_y - font * 0.4, f"grid {n2(unit_)}", font * 0.8, GREY))
+    if "diagonal" in grids:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        for a, b in (((x0, y0), (x1, y1)), ((x1, y0), (x0, y1)), ((cx, y0), (cx, y1)), ((x0, cy), (x1, cy))):
+            g.append(line(a, b, GREY, stroke * 0.7, n2(size / 120)))
+    if "box" in grids:
+        g.append(f'<rect x="{n2(x0)}" y="{n2(y0)}" width="{n2(w)}" height="{n2(h)}" fill="none" '
+                 f'stroke="#94A3B8" stroke-width="{n2(stroke)}" stroke-dasharray="{n2(size / 110)}"/>')
+    if "phi" in grids:
+        for f in (1 / PHI ** 2, 1 / PHI):
+            g.append(line((x0 + w * f, y0 - clear / 2), (x0 + w * f, y1 + clear / 2), GREY, stroke * 0.8, n2(size / 90)))
+            g.append(line((x0 - clear / 2, y0 + h * f), (x1 + clear / 2, y0 + h * f), GREY, stroke * 0.8, n2(size / 90)))
+    if "spiral" in grids:
+        g.append(golden_spiral(box, stroke))
+    ext = size * 0.14
+    if "edges" in grids:
+        for r in rendered:
+            for p1, p2, _ in r["edges"]:
+                u = unit(sub(p2, p1))
+                g.append(line((p1[0] - u[0] * ext, p1[1] - u[1] * ext), (p2[0] + u[0] * ext, p2[1] + u[1] * ext),
+                              GREY, stroke * 0.8, n2(size / 140)))
+    rings = spec.get("rings")
+    if rings:
+        for rr in rings["radii"]:
+            g.append(circle(rings["center"], rr, GREY, stroke * 0.9, n2(size / 140)))
+            g.append(text(rings["center"][0] + size / 150, rings["center"][1] - rr - size / 150, f"r{n2(rr)}", font * 0.8, GREY))
+    cons = spec.get("construction", {})
+    for x, y, r in cons.get("circles", []):
+        g.append(circle((x, y), r, TEAL, stroke, n2(size / 160)))
+        g.append(f'<circle cx="{n2(x)}" cy="{n2(y)}" r="{n2(stroke * 1.6)}" fill="{TEAL}"/>')
+        g.append(text(x + stroke * 3, y - r - stroke * 3, f"r{n2(r)}", font * 0.7, TEAL))
+    for x, y, rx, ry, rot in cons.get("ellipses", []):
+        g.append(ellipse((x, y), rx, ry, rot, TEAL, stroke, n2(size / 160)))
+    for xa, ya, xb, yb in cons.get("lines", []):
+        u = unit((xb - xa, yb - ya))
+        g.append(line((xa - u[0] * ext, ya - u[1] * ext), (xb + u[0] * ext, yb + u[1] * ext), TEAL, stroke * 0.8, n2(size / 160)))
+    for r in rendered:
+        for cv in r["curves"]:
+            if cv[0] == "circle":
+                g.append(f'<circle cx="{n2(cv[1][0])}" cy="{n2(cv[1][1])}" r="{n2(stroke * 1.8)}" fill="{GUIDE}"/>')
+            else:
+                g.append(ellipse(cv[1], cv[2], cv[3], cv[4], GUIDE, stroke * 0.6, n2(size / 160)))
+    corner_radii = []
+    for r in rendered:
+        for c in r["corners"]:
+            corner_radii.append(c["r"])
+            g.append(circle(c["c"], c["r"], GUIDE, stroke * 1.2))
+            g.append(f'<circle cx="{n2(c["c"][0])}" cy="{n2(c["c"][1])}" r="{n2(stroke * 1.8)}" fill="{GUIDE}"/>')
+
+    # ---- checks
+    spaced = spacing.measure(shapes, rendered, spec.get("spacing"))
+    measures = parallel_measures([e for r in rendered for e in r["edges"]], filled)
+    circles = [(cv[1], cv[2], f"{s.get('id')}") for s, r in zip(shapes, rendered)
+               for cv in r["curves"] if cv[0] == "circle" and len(cv) == 3]
+    measures += circle_measures(circles, filled, size)
+    if spaced:      # the space between elements is judged by spacing.py, not as a parallel-side gap
+        owner = {shapes[i].get("id"): e["name"] for e in spaced["elements"] for i in e["members"]}
+        measures = [m for m in measures if owner.get(m[2]) == owner.get(m[3])]
+    thick = distinct([m[1] for m in measures if m[0] == "thickness"])
+    gaps = distinct([m[1] for m in measures if m[0] == "gap"])
+    if len(thick) > 1:
+        warnings.append("thickness differs between parts: " + ", ".join(n2(v) for v in thick)
+                        + " (fine only if intended)")
+    if len(gaps) > 1:
+        warnings.append("gaps differ: " + ", ".join(n2(v) for v in gaps) + " (fine only if intended)")
+    boxes = [bbox(r["outline"]) for r in rendered]
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
+            for k, side in enumerate(("left", "top", "right", "bottom")):
+                diff = abs(boxes[i][k] - boxes[j][k])
+                if 0.25 < diff < min(w, h) * 0.03:
+                    warnings.append(f"{side} edges of {shapes[i].get('id')} and {shapes[j].get('id')} "
+                                    f"are almost flush but differ by {diff:.1f}")
+    ratio_name, ratio, ratio_err = geom.nearest_ratio(w, h)
+    report = [
+        f"box {w:.1f} x {h:.1f}, ratio 1 : {ratio:.3f} (nearest {ratio_name}, {ratio_err:+.1f}%)",
+        "corner radii: " + (", ".join(geom.grid_name(v) for v in distinct(corner_radii)) or "none"),
+    ]
+    circle_radii = distinct([c[1] for c in circles])
+    if circle_radii:
+        report.append("circle radii: " + ", ".join(geom.grid_name(v) for v in circle_radii))
+    report += ["thickness: " + (", ".join(geom.grid_name(v) for v in thick) or "not measurable"),
+               "gaps: " + (", ".join(geom.grid_name(v) for v in gaps) or "not measurable")]
+
+    angles, named = [], {}
+    for s in shapes:
+        if shape_kind(s) != "polygon":
+            continue
+        pts = s["points"]
+        for i in range(len(pts)):
+            a, b = pts[i - 1], pts[i]
+            if math.dist(a, b) < 1e-6:
+                continue
+            fold, nm = geom.angle_name(math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])))
+            angles.append(fold)
+            named[round(fold, 1)] = nm
+    angle_set = distinct(angles, 0.35)
+    if angle_set:
+        report.append("edge angles: " + ", ".join(
+            f"{n2(a)}°" + (f" ({named.get(round(a, 1))})" if named.get(round(a, 1)) else "") for a in angle_set))
+        oblique = [a for a in angle_set if 0.35 < a < 89.65]
+        if len(oblique) > 1:
+            warnings.append("more than one slanted angle: " + ", ".join(f"{n2(a)}°" for a in oblique)
+                            + " (one main angle reads calmer; fine only if intended)")
+
+    for s, r in zip(shapes, rendered):
+        ells = [cv for cv in r["curves"] if cv[0] == "ellipse"]
+        for cv in ells[:1]:
+            nm, rr, err = geom.nearest_ratio(cv[2], cv[3])
+            report.append(f"ellipse {s.get('id')}: rx : ry = 1 : {rr:.3f} (nearest {nm}, {err:+.1f}%)")
+        if len(ells) >= 2 and math.dist(ells[0][1], ells[1][1]) < 0.5:
+            lo, hi = ellipse_wall(ells[0][1:], ells[1][1:])
+            report.append(f"ellipse ring thickness {s.get('id')}: {n2(lo)} to {n2(hi)}")
+            if hi - lo > 0.02 * hi:
+                warnings.append(f"{s.get('id')}: ellipse ring is uneven ({n2(lo)}..{n2(hi)}); an offset ellipse "
+                                "is not an ellipse; use geom.four_centre_oval for an even ring")
+
+    if "square" in grids:
+        unit_ = square_unit(spec, size)
+        ox, oy = spec.get("square_grid", {}).get("origin", [x0, y0])
+        pts = [tuple(p) for s in shapes if shape_kind(s) == "polygon" for p in s["points"]]
+        pts += [tuple(s["center"]) for s in shapes if shape_kind(s) != "polygon"]
+        tol = 0.5 + unit_ * 0.02
+        on = [p for p in pts if all(abs(v - round(v)) * unit_ < tol for v in ((p[0] - ox) / unit_, (p[1] - oy) / unit_))]
+        report.append(f"square grid unit {geom.grid_name(unit_)}: {len(on)}/{len(pts)} points on the grid")
+
+    cc = cons.get("circles", [])
+    if cc:
+        touching, near = 0, []
+        for i in range(len(cc)):
+            for j in range(i + 1, len(cc)):
+                (xa, ya, ra), (xb, yb, rb) = cc[i], cc[j]
+                if geom.tangency((xa, ya), ra, (xb, yb), rb, 0.05):
+                    touching += 1
+                else:
+                    d = math.dist((xa, ya), (xb, yb))
+                    miss = min(abs(d - ra - rb), abs(d - abs(ra - rb)))
+                    if 0.05 < miss < 0.02 * min(ra, rb) + 0.5:
+                        near.append(f"{i} and {j} (off by {n2(miss)})")
+        report.append(f"construction circles: {len(cc)}, tangent pairs: {touching}, radii "
+                      + ", ".join(geom.grid_name(v) for v in distinct([c[2] for c in cc])))
+        if near:
+            warnings.append("construction circles almost touch but do not: " + "; ".join(near)
+                            + " (use geom.fillet_circles or geom.tangency to make them exact)")
+
+    if spaced:
+        lines_, notes = spacing.summary(spaced)
+        report += lines_
+        warnings += notes
+        yy, tick = y1 + size * 0.04, size * 0.012
+        for p in spaced["pairs"]:
+            g.append(line((p["x0"], yy), (p["x1"], yy), SPACE, stroke * 1.6))
+            for x in (p["x0"], p["x1"]):
+                g.append(line((x, yy - tick), (x, yy + tick), SPACE, stroke * 1.2))
+            label = n2(round(p["box"], 1))
+            g.append(text((p["x0"] + p["x1"]) / 2 - len(label) * font * 0.24, yy + font * 1.2, label,
+                          font * 0.85, SPACE))
+
+    report += text_report
+    if spec.get("even", True):
+        sizes = list(corner_radii) + [c[1] for c in circles] + thick + gaps
+        for s in shapes:            # straight sides that were typed in, not computed
+            if shape_kind(s) != "polygon":
+                continue
+            pts = s["points"]
+            for a, b in zip(pts, pts[1:] + pts[:1]):
+                whole = all(abs(v - round(v)) < 1e-6 for v in (*a, *b))
+                if whole and (a[0] == b[0] or a[1] == b[1]):
+                    sizes.append(math.dist(a, b))
+        if spaced:
+            sizes += [p["box"] for p in spaced["pairs"]] + [d for _, d in spaced["inner"]]
+        if not spec.get("trace"):
+            off = distinct([v for v in sizes[:len(corner_radii) + len(circles) + len(thick) + len(gaps)]
+                            + ([p["box"] for p in spaced["pairs"]] + [d for _, d in spaced["inner"]]
+                               if spaced else []) if not geom.on_grid(v)], 0.05)
+            if off:
+                warnings.append("off the golden grid: " + ", ".join(n2(v) for v in off)
+                                + '  (grid first: change the logo, not the grid; "trace": true for an exact copy)')
+        odd = distinct([v for v in sizes if not geom.is_even(v)], 0.05)
+        if odd:
+            warnings.append("sizes that are not even: " + ", ".join(n2(v) for v in odd)
+                            + "  (use the doubled Fibonacci tokens: 10 16 26 42 68 110 178)")
+    pad = size * 0.22
+    top = y0 - pad
+    g.append(text(x0 - pad + font, top + font * 1.6, f"{name} · construction", font * 1.4, INK, True))
+    even_box = [2 * math.ceil((v - 0.1) / 2) for v in (w, h)]     # the box the files are cut to
+    legend = [f"Box {even_box[0]} × {even_box[1]} = 1 : {ratio:.3f}"]
+    for entry in report[1:]:        # the sheet shows sizes; optical measurements stay in the terminal
+        if entry.startswith("spacing, optical/box"):
+            entry = "space between elements: " + ", ".join(
+                f"{p['a']['name']}|{p['b']['name']} {n2(round(p['box'], 1))}" for p in spaced["pairs"])
+        elif entry.startswith("symbol gap"):
+            entry = "symbol gap =" + entry.split("=", 1)[1]
+        legend.append(entry)
+    if spec.get("even", True):      # on the sheet, plain sizes only: no "(2 x 21)" breakdowns or counts
+        legend = [re.sub(r" \((?:Fibonacci|off grid|\d+ x \d+|\d+ \+ \d+)\)", "", e) for e in legend]
+        legend = [re.sub(r"^construction circles: \d+, tangent pairs: \d+, radii", "construction circle radii:", e)
+                  for e in legend if not e.startswith("wordmark spacing")]    # font metrics, not sizes
+        legend = [re.sub(r"\d+\.\d+", lambda m: str(2 * round(float(m[0]) / 2))     # 177.99 reads as 178
+                         if abs(float(m[0]) - 2 * round(float(m[0]) / 2)) <= 0.05 else m[0], e) for e in legend]
+    if spec.get("levels"):
+        lv = spec["levels"]
+        cap, xh = lv["baseline"] - lv["cap"], lv["baseline"] - lv["x"]
+        legend.insert(1, f"heights: cap {n2(cap)}, x-height {n2(xh)}, descender {n2(lv['descender'] - lv['baseline'])}"
+                         f"  (cap : x-height = {cap / xh:.3f})")
+    for i, s in enumerate(legend):
+        g.append(text(x0 - pad + font, y1 + pad * 0.75 + i * font * 1.5, s, font, "#334155"))
+    levels = spec.get("levels")     # {"cap": y, "x": y, "baseline": y, "descender": y}
+    if levels:
+        for label, y in levels.items():
+            g.append(text(x0 - pad + font * 0.4, y - font * 0.35, label, font * 0.8, TEAL))
+    sheet_h = (y1 + pad * 0.75 + len(legend) * font * 1.5) - top
+    sheet_w = max(w + 2 * pad, font * 34)
+    sheet = ((x0 + x1) / 2 - sheet_w / 2, top, sheet_w, sheet_h)
+    if sheet[0] < x0 - pad:
+        g = [s.replace(f'<text x="{n2(x0 - pad + font)}"', f'<text x="{n2(sheet[0] + font)}"') for s in g]
+    inner = "\n".join(g)
+    files["construction.svg"] = svg(sheet, inner, f"{name} construction", px=1400)
+    files["construction-preview.svg"] = svg(sheet, inner, f"{name} construction", square=True, px=1400)
+
+    for fname, content in files.items():
+        with open(os.path.join(args.out, fname), "w", encoding="utf-8") as fh:
+            fh.write(content)
+    print("\n".join(report))
+    for msg in warnings:
+        print("WARNING:", msg)
+    if not warnings:
+        print("no warnings")
+    print("written:", ", ".join(sorted(files)))
+
+
+if __name__ == "__main__":
+    main()

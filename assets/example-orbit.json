@@ -1,0 +1,96 @@
+{
+  "name": "Orbit",
+  "shapes": [
+    {
+      "id": "ring",
+      "type": "circle",
+      "center": [
+        0,
+        0
+      ],
+      "r": 178,
+      "holes": [
+        {
+          "type": "circle",
+          "center": [
+            0,
+            0
+          ],
+          "r": 110
+        }
+      ],
+      "fill": {
+        "colors": [
+          "#0E7C86",
+          "#0369A1"
+        ],
+        "from": [
+          -178,
+          -178
+        ],
+        "to": [
+          178,
+          178
+        ]
+      }
+    },
+    {
+      "id": "dot",
+      "type": "circle",
+      "center": [
+        0,
+        0
+      ],
+      "r": 42,
+      "fill": "#12B58A"
+    },
+    {
+      "id": "moon",
+      "type": "circle",
+      "center": [
+        244.98,
+        -151.42
+      ],
+      "r": 42,
+      "fill": "#0284C7"
+    }
+  ],
+  "grids": [
+    "box",
+    "phi",
+    "square"
+  ],
+  "square_grid": {
+    "unit": 68,
+    "origin": [
+      0,
+      0
+    ]
+  },
+  "construction": {
+    "circles": [
+      [
+        0,
+        0,
+        246
+      ],
+      [
+        244.98,
+        -151.42,
+        42
+      ]
+    ],
+    "lines": [
+      [
+        0,
+        0,
+        244.98,
+        -151.42
+      ]
+    ]
+  },
+  "clear_space": 68,
+  "palette": [
+    "#86EFAC"
+  ]
+}

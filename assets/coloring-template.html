@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__ · logo coloring</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Arial, sans-serif; background: #F1F5F9; color: #0F172A; }
+  main { max-width: 860px; margin: 0 auto; padding: 12px 12px 72px; }
+  h1 { font-size: 18px; margin: 4px 0 2px; }
+  p.help { margin: 0 0 10px; font-size: 13px; color: #475569; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .panel { background: #fff; border: 1px solid #E2E8F0; border-radius: 10px; padding: 8px; margin-bottom: 8px; }
+  .label { font-size: 12px; color: #475569; display: inline-flex; align-items: center; gap: 6px; }
+  .sep { width: 1px; height: 28px; background: #E2E8F0; margin: 0 4px; }
+  .swatch { width: 36px; height: 36px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #CBD5E1; cursor: pointer; font-size: 14px; color: #64748B; }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px #E8743B; }
+  input[type="color"] { width: 40px; height: 32px; border: 1px solid #CBD5E1; border-radius: 6px; padding: 2px; background: #fff; cursor: pointer; }
+  input[type="range"] { width: 110px; }
+  .preview { width: 64px; height: 24px; border-radius: 6px; border: 1px solid #CBD5E1; display: inline-block; }
+  button.act { min-height: 36px; padding: 6px 12px; border-radius: 8px; border: 1px solid #CBD5E1; background: #fff; font-size: 13px; cursor: pointer; color: #0F172A; }
+  button.act:hover { background: #F8FAFC; }
+  button.act[aria-pressed="true"] { background: #0369A1; border-color: #0369A1; color: #fff; }
+  #board { width: 100%; height: auto; aspect-ratio: 1; background: #fff; border-radius: 10px; touch-action: none; display: block; }
+  #faces path { pointer-events: all; cursor: pointer; }
+  #faces path[fill="none"]:hover { fill: rgba(15, 23, 42, .07); }
+  #faces path:not([fill="none"]):hover { filter: brightness(.92); }
+  #lines, #ref { pointer-events: none; }
+  #lines { fill: none; stroke: #94A3B8; stroke-width: .8; }
+  textarea { width: 100%; min-height: 64px; margin-top: 8px; font: 12px ui-monospace, monospace; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 20px); max-width: min(92vw, 560px);
+           background: #0F172A; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; line-height: 1.4;
+           box-shadow: 0 8px 24px rgba(15, 23, 42, .25); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.warn { background: #B45309; }
+  #toast.error { background: #B91C1C; }
+</style>
+</head>
+<body>
+<main>
+  <h1>__TITLE__ · logo coloring</h1>
+  <p class="help">Pick a color, then click an area to fill it. Click it again to restore it. Press and drag to fill many areas at once. Undo: ⌘Z / Ctrl+Z.</p>
+
+  <div class="panel">
+    <div class="bar" id="palette" role="group" aria-label="Palette"></div>
+    <div class="bar">
+      <span class="label">Flat <input type="color" id="flat" value="#12B58A" aria-label="Flat color"></span>
+      <button class="act" id="add-flat">Add color</button>
+      <span class="sep" aria-hidden="true"></span>
+      <span class="label">Gradient
+        <input type="color" id="grad-a" value="#0E7C86" aria-label="Gradient start color">
+        <input type="color" id="grad-b" value="#0284C7" aria-label="Gradient end color">
+      </span>
+      <span class="label">Angle <input type="range" id="grad-angle" min="0" max="345" step="15" value="135" aria-label="Gradient angle"><output id="angle-out">135°</output></span>
+      <span class="preview" id="grad-preview" aria-hidden="true"></span>
+      <button class="act" id="add-grad">Add gradient</button>
+    </div>
+  </div>
+
+  <div class="bar">
+    <button class="act" id="m-shapes" aria-pressed="true">Large areas</button>
+    <button class="act" id="m-fine" aria-pressed="false">Fine areas</button>
+    <button class="act" id="guides" aria-pressed="true">Guides</button>
+    <button class="act" id="reference" aria-pressed="true" hidden>Reference</button>
+    <button class="act" id="original">Fill original</button>
+    <button class="act" id="undo">Undo</button>
+    <button class="act" id="clear">Clear</button>
+    <button class="act" id="svg">Download SVG</button>
+    <button class="act" id="png">Download PNG</button>
+    <button class="act" id="copy">Copy selection</button>
+  </div>
+  <svg id="board" role="img" aria-label="Logo grid to color"><g id="defs"></g><g id="ref"></g><g id="faces"></g><g id="lines"></g></svg>
+  <textarea id="code" readonly aria-label="Selection code" hidden></textarea>
+  <div id="toast" role="status" aria-live="polite"></div>
+</main>
+<script>
+const NAME = __NAME__;
+const VIEW = __VIEW__;
+const SCALE = __SCALE__;
+const DEFS_SVG = __DEFS__;
+const COLORS = __COLORS__;
+const REF = __REF__;
+const DATA = __DATA__;
+const PHI = (1 + Math.sqrt(5)) / 2;
+const [OX, OY, S] = VIEW;
+const NS = 'http://www.w3.org/2000/svg';
+const MODES = ['shapes', 'fine'];
+const $ = id => document.getElementById(id);
+const board = $('board'), facesG = $('faces'), linesG = $('lines');
+let mode = 'shapes', color = COLORS[0].paint, guides = true, refOn = true;
+let painting = false, reverting = false, history = [], customDefs = [], customCount = 0;
+// base = how each area looks before clicking: empty, or the logo after "Fill original"
+const fills = {}, base = {};
+for (const m of MODES) { fills[m] = DATA[m].faces.map(() => ''); base[m] = fills[m].slice(); }
+const children = DATA.shapes.faces.map(() => []);
+DATA.fine.faces.forEach((f, j) => { if (f.parent >= 0) children[f.parent].push(j); });
+const fileBase = NAME.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'logo';
+
+board.setAttribute('viewBox', `${OX} ${OY} ${S} ${S}`);
+
+// ---------- feedback
+let toastTimer;
+function toast(message, kind = 'ok') {
+  const el = $('toast');
+  el.textContent = message;
+  el.className = `show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = kind; }, kind === 'ok' ? 3500 : 5500);
+}
+
+// ---------- drawing
+function renderDefs() { $('defs').innerHTML = `<defs>${DEFS_SVG}${customDefs.join('')}</defs>`; }
+function paint(el, c) {
+  if (c) {
+    el.setAttribute('fill', c);
+    el.setAttribute('stroke', c);            // same-colour stroke hides seams between areas
+    el.setAttribute('stroke-width', '.6');
+  } else {
+    el.setAttribute('fill', 'none');
+    el.removeAttribute('stroke');
+  }
+}
+function draw() {
+  facesG.textContent = '';
+  DATA[mode].faces.forEach((f, i) => {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', f.d);
+    p.setAttribute('fill-rule', 'evenodd');
+    p.dataset.i = i;
+    paint(p, fills[mode][i]);
+    facesG.appendChild(p);
+  });
+  linesG.innerHTML = DATA[mode].guides;
+  linesG.style.display = guides ? '' : 'none';
+}
+function drawReference() {
+  if (!REF) return;
+  $('reference').hidden = false;
+  $('ref').innerHTML = `<image href="${REF.href}" x="${REF.x}" y="${REF.y}" width="${REF.w}" height="${REF.h}" opacity="${REF.opacity}" preserveAspectRatio="none"/>`;
+}
+
+// ---------- painting: a stroke either fills or restores, decided by the first area
+// each undo step keeps both modes, so undo also works across a mode switch
+function remember() {
+  history.push({ mode, fills: { shapes: fills.shapes.slice(), fine: fills.fine.slice() },
+                 base: { shapes: base.shapes.slice(), fine: base.fine.slice() } });
+  if (history.length > 100) history.shift();
+}
+function faceAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  return el && el.parentNode === facesG ? el : null;
+}
+function apply(el) {
+  if (!el) return;
+  const i = +el.dataset.i;
+  let next = color;
+  if (reverting) {
+    if (fills[mode][i] !== color) return;
+    next = base[mode][i] === color ? '' : base[mode][i];
+  }
+  if (fills[mode][i] === next) return;
+  fills[mode][i] = next;
+  paint(el, next);
+}
+board.addEventListener('pointerdown', e => {
+  const el = faceAt(e.clientX, e.clientY);
+  if (!el) return;
+  e.preventDefault();
+  painting = true;
+  reverting = color !== '' && fills[mode][+el.dataset.i] === color;
+  remember();
+  apply(el);
+});
+window.addEventListener('pointermove', e => { if (painting) apply(faceAt(e.clientX, e.clientY)); });
+window.addEventListener('pointerup', () => { painting = false; });
+window.addEventListener('pointercancel', () => { painting = false; });
+
+// ---------- palette
+function renderPalette() {
+  const bar = $('palette');
+  bar.textContent = '';
+  COLORS.forEach(c => {
+    const b = document.createElement('button');
+    b.className = 'swatch';
+    b.title = c.name;
+    b.setAttribute('aria-label', c.name);
+    b.setAttribute('aria-pressed', c.paint === color);
+    b.style.background = c.css;
+    if (c.name === 'Eraser') b.textContent = '✕';
+    b.onclick = () => { color = c.paint; renderPalette(); };
+    bar.appendChild(b);
+  });
+}
+const codeOf = p => (COLORS.find(c => c.paint === p) || {}).code || p;
+function addSwatch(entry) {
+  const known = COLORS.find(c => c.code === entry.code);
+  if (known) {
+    color = known.paint;
+    renderPalette();
+    toast(`${known.name} is already in the palette, so it is selected.`);
+    return false;
+  }
+  COLORS.splice(COLORS.length - 1, 0, entry);   // keep the eraser last
+  color = entry.paint;
+  renderPalette();
+  return true;
+}
+function gradientDef(id, angle, a, b) {
+  const len = S / PHI, cx = OX + S / 2, cy = OY + S / 2;
+  const dx = Math.sin(angle * Math.PI / 180), dy = -Math.cos(angle * Math.PI / 180);
+  return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${cx - dx * len / 2}" y1="${cy - dy * len / 2}" ` +
+    `x2="${cx + dx * len / 2}" y2="${cy + dy * len / 2}"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+}
+function updatePreview() {
+  const a = $('grad-a').value, b = $('grad-b').value, ang = $('grad-angle').value;
+  $('angle-out').textContent = `${ang}°`;
+  $('grad-preview').style.background = `linear-gradient(${ang}deg, ${a}, ${b})`;
+}
+['grad-a', 'grad-b', 'grad-angle'].forEach(id => $(id).addEventListener('input', updatePreview));
+$('add-flat').onclick = () => {
+  const v = $('flat').value.toUpperCase();
+  if (addSwatch({ name: v, paint: v, css: v, code: v.toLowerCase() })) toast(`Added ${v} to the palette and selected it.`);
+};
+$('add-grad').onclick = () => {
+  const a = $('grad-a').value.toLowerCase(), b = $('grad-b').value.toLowerCase(), ang = +$('grad-angle').value;
+  const code = `linear-gradient(${ang}deg,${a},${b})`;
+  if (COLORS.find(c => c.code === code)) return addSwatch({ code });
+  const id = `cg${++customCount}`;
+  customDefs.push(gradientDef(id, ang, a, b));
+  renderDefs();
+  addSwatch({ name: `Gradient ${ang}° ${a} → ${b}`, paint: `url(#${id})`, css: `linear-gradient(${ang}deg, ${a}, ${b})`, code });
+  toast(`Added the gradient ${a} → ${b} at ${ang}° and selected it.`);
+};
+
+// ---------- modes and tools
+function switchMode(next) {
+  if (next === mode) return;
+  if (next === 'fine') {                       // each fine area takes the colour of its large area
+    const par = DATA.fine.faces.map(f => f.parent);
+    fills.fine = par.map(p => (p >= 0 ? fills.shapes[p] : ''));
+    base.fine = par.map(p => (p >= 0 ? base.shapes[p] : ''));
+  } else {                                     // each large area takes the colour covering most of it
+    const vote = list => children.map(kids => {
+      const tally = {};
+      kids.forEach(j => { tally[list[j]] = (tally[list[j]] || 0) + DATA.fine.faces[j].area; });
+      let best = '', most = -1;
+      for (const c in tally) if (tally[c] > most) { best = c; most = tally[c]; }
+      return best;
+    });
+    fills.shapes = vote(fills.fine);
+    base.shapes = vote(base.fine);
+  }
+  setMode(next);
+}
+function setMode(next) {
+  mode = next;
+  $('m-shapes').setAttribute('aria-pressed', mode === 'shapes');
+  $('m-fine').setAttribute('aria-pressed', mode === 'fine');
+  draw();
+}
+$('m-shapes').onclick = () => switchMode('shapes');
+$('m-fine').onclick = () => switchMode('fine');
+$('guides').onclick = () => {
+  guides = !guides;
+  $('guides').setAttribute('aria-pressed', guides);
+  linesG.style.display = guides ? '' : 'none';
+};
+$('reference').onclick = () => {
+  refOn = !refOn;
+  $('reference').setAttribute('aria-pressed', refOn);
+  $('ref').style.display = refOn ? '' : 'none';
+};
+function setAll(list) { remember(); fills[mode] = list; base[mode] = list.slice(); draw(); }
+$('original').onclick = () => {
+  setAll(DATA[mode].faces.map(f => f.orig));
+  toast('Filled the original logo. Click a recolored area again to restore it.');
+};
+$('clear').onclick = () => {
+  if (!filledCount()) return toast('Nothing to clear.', 'warn');
+  setAll(DATA[mode].faces.map(() => ''));
+  toast('Cleared all areas. Undo brings them back.');
+};
+function undo() {
+  const last = history.pop();
+  if (!last) return toast('Nothing to undo.', 'warn');
+  for (const m of MODES) { fills[m] = last.fills[m]; base[m] = last.base[m]; }
+  setMode(last.mode);
+  toast('Undone.');
+}
+$('undo').onclick = undo;
+window.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && e.target.tagName !== 'INPUT') {
+    e.preventDefault();
+    undo();
+  }
+});
+
+// ---------- export
+const filledCount = () => fills[mode].filter(Boolean).length;
+function exportSVG() {
+  const body = DATA[mode].faces.map((f, i) => {
+    const c = fills[mode][i];
+    return c ? `<path d="${f.d}" fill-rule="evenodd" fill="${c}" stroke="${c}" stroke-width=".6"/>` : '';
+  }).join('');
+  const lines = guides ? `<g fill="none" stroke="#94A3B8" stroke-width=".8">${DATA[mode].guides}</g>` : '';
+  return `<svg xmlns="${NS}" viewBox="${OX} ${OY} ${S} ${S}" width="2048" height="2048"><defs>${DEFS_SVG}${customDefs.join('')}</defs>${body}${lines}</svg>`;
+}
+function save(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const exportNote = () => `2048 × 2048 px, transparent background${guides ? ', with guides; turn off Guides to leave them out' : ''}`;
+$('svg').onclick = () => {
+  if (!filledCount()) return toast('Nothing to download yet: fill some areas first.', 'warn');
+  const name = `${fileBase}-colors.svg`;
+  try {
+    save(new Blob([exportSVG()], { type: 'image/svg+xml' }), name);
+    toast(`Download started: ${name}. ${exportNote()}.`);
+  } catch (err) {
+    toast(`SVG download failed: ${err.message}`, 'error');
+  }
+};
+$('png').onclick = () => {
+  if (!filledCount()) return toast('Nothing to download yet: fill some areas first.', 'warn');
+  const name = `${fileBase}-colors.png`;
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 2048;
+    canvas.getContext('2d').drawImage(img, 0, 0, 2048, 2048);
+    canvas.toBlob(blob => {
+      if (!blob) return toast('PNG export failed in this browser. Try Download SVG.', 'error');
+      save(blob, name);
+      toast(`Download started: ${name}. ${exportNote()}.`);
+    }, 'image/png');
+  };
+  img.onerror = () => toast('PNG export failed in this browser. Try Download SVG.', 'error');
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(exportSVG());
+};
+
+// An agent can read the selection straight from the page: selectionCode()
+function selectionCode() {
+  const groups = {};
+  fills[mode].forEach((c, i) => { if (c) { const k = codeOf(c); (groups[k] = groups[k] || []).push(i); } });
+  const body = Object.entries(groups).map(([c, ids]) => `${c}: ${ids.join(',')}`).join(' | ');
+  return `LOGO-COLORS logo="${NAME.replace(/"/g, "'")}" mode=${mode} ${body || '(empty)'}`;
+}
+$('copy').onclick = () => {
+  const n = filledCount();
+  if (!n) return toast('Nothing to copy yet: fill some areas first.', 'warn');
+  const text = selectionCode();
+  const box = $('code');
+  box.value = text;
+  box.hidden = false;
+  box.focus({ preventScroll: true });   // keep the board in view
+  box.select();
+  const done = ok => (ok
+    ? toast(`Copied ${n} colored area${n > 1 ? 's' : ''}. Paste it into the chat.`)
+    : toast('The browser blocked copying. The text below is selected: press ⌘C or Ctrl+C.', 'warn'));
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+  if (ok) done(true);
+  else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => done(true), () => done(false));
+  else done(false);
+};
+
+renderDefs();
+renderPalette();
+updatePreview();
+drawReference();
+draw();
+</script>
+</body>
+</html>
