@@ -704,8 +704,29 @@ def main():
         for rr in rings["radii"]:
             g.append(circle(rings["center"], rr, GREY, stroke * 0.9, n2(size / 140)))
             g.append(text(rings["center"][0] + size / 150, rings["center"][1] - rr - size / 150, f"r{n2(rr)}", font * 0.8, GREY))
+    # every circle a shape is built from (corners, dots, holes, bowls, hooks) is drawn, automatically
+    shape_circles, drawn = [], set()
+    for r in rendered:
+        for cv in r["curves"]:
+            if cv[0] == "circle":
+                key = (round(cv[1][0], 2), round(cv[1][1], 2), round(cv[2], 2))
+                if key not in drawn:
+                    drawn.add(key)
+                    shape_circles.append((cv[1], cv[2], True))
+    for c in (c for r in rendered for c in r["corners"]):
+        key = (round(c["c"][0], 2), round(c["c"][1], 2), round(c["r"], 2))
+        if key not in drawn:
+            drawn.add(key)
+            shape_circles.append((c["c"], c["r"], False))      # corner circles: drawn, not labelled
+    for (x, y), r, labelled in shape_circles:
+        g.append(circle((x, y), r, GUIDE, stroke * 1.2))
+        g.append(f'<circle cx="{n2(x)}" cy="{n2(y)}" r="{n2(stroke * 1.8)}" fill="{GUIDE}"/>')
+        if labelled:
+            g.append(text(x + stroke * 3, y - r - stroke * 3, f"r{n2(r)}", font * 0.7, GUIDE))
     cons = spec.get("construction", {})
     for x, y, r in cons.get("circles", []):
+        if (round(x, 2), round(y, 2), round(r, 2)) in drawn:
+            continue        # already drawn above from the shape itself
         g.append(circle((x, y), r, TEAL, stroke, n2(size / 160)))
         g.append(f'<circle cx="{n2(x)}" cy="{n2(y)}" r="{n2(stroke * 1.6)}" fill="{TEAL}"/>')
         g.append(text(x + stroke * 3, y - r - stroke * 3, f"r{n2(r)}", font * 0.7, TEAL))
@@ -716,9 +737,7 @@ def main():
         g.append(line((xa - u[0] * ext, ya - u[1] * ext), (xb + u[0] * ext, yb + u[1] * ext), TEAL, stroke * 0.8, n2(size / 160)))
     for r in rendered:
         for cv in r["curves"]:
-            if cv[0] == "circle":
-                g.append(f'<circle cx="{n2(cv[1][0])}" cy="{n2(cv[1][1])}" r="{n2(stroke * 1.8)}" fill="{GUIDE}"/>')
-            else:
+            if cv[0] == "ellipse":
                 g.append(ellipse(cv[1], cv[2], cv[3], cv[4], GUIDE, stroke * 0.6, n2(size / 160)))
     corner_radii = []
     for r in rendered:

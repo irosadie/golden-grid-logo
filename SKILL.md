@@ -287,3 +287,11 @@ A construction sheet is useful when it shows the circles and lines that were rea
 - the reference image underneath, only for a trace
 
 The script draws all of it from the same spec as the logo, so the two cannot disagree.
+
+**Everything the grid can hold is drawn, automatically.** Every circle a shape is built from is
+drawn on the sheet without being listed in `construction`: corner circles, dots, holes, bowls,
+hooks and arcs. Corner circles are drawn unlabelled; the other circles carry their radius label.
+A circle listed in `construction` is only needed for a guide that is not part of any shape (for
+example the circle an arc is cut from, or a circle that only helps place a point). Do not repeat
+a circle that a shape already draws. Check the sheet against the spec: a dot or bowl that has no
+circle on the sheet means the grid is not fully shown.
