@@ -49,7 +49,7 @@ are in English.
 | `scripts/coloring_page.py` | spec → `coloring.html`; `--read` → `selection.svg` with exact arcs |
 | `references/grids.md` | grid choices: Fibonacci circles, modular squares, lines and angles, ellipses, more |
 | `references/math.md` | the formula behind each function, for explaining or checking a calculation |
-| `assets/example-*.json` | example specs: a traced letter P (pintarpedia), a circle symbol on the grid (orbit) |
+| `assets/example-*.json` | example specs: traced letter P (`pintarpedia`), circle symbol (`orbit`), image-to-grid S-ribbon (`s-ribbon`, full walkthrough in `examples/s-ribbon/`) |
 
 Run the scripts from this skill's folder. `measure_image.py` needs Pillow; the others need only
 Python 3.
