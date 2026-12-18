@@ -77,7 +77,7 @@ python3 examples/s-ribbon/render_spec_sheet.py
 | `scripts/coloring_page.py` | Spec → coloring page |
 | `scripts/measure_image.py` | Reference image → box, ratio, colours, measuring grid |
 | `references/` | Grid choices and the math behind each function |
-| `assets/` | Example specs (`example-pintarpedia.json`, `example-orbit.json`, `example-s-ribbon.json`) |
+| `assets/` | `example-s-ribbon.json` and `coloring-template.html` |
 | `examples/s-ribbon/` | Reference showcase: input PNG, prompt & AI notes, SVGs, PNGs, and `coloring.html` |
 
 ## Test
