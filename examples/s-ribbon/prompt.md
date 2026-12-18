@@ -11,14 +11,6 @@ A blurry `219×235` PNG of a two-part folded-ribbon **S** mark (`#387EA2` body, 
 
 ## Prompt
 
-Original prompt (Indonesian):
-
-```text
-/golden-grid-logo perbaiki logo ini
-```
-
-English equivalent:
-
 ```text
 /golden-grid-logo fix and redraw this logo on a golden grid
 ```

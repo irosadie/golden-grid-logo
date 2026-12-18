@@ -26,11 +26,10 @@ doubled-Fibonacci SVG ([`logo.svg`](examples/s-ribbon/logo.svg)), construction s
 ### Prompt
 
 ```text
-/golden-grid-logo perbaiki logo ini
+/golden-grid-logo fix and redraw this logo on a golden grid
 ```
 
-*(English: `/golden-grid-logo fix and redraw this logo on a golden grid` — see the full AI walkthrough
-and measurements in [`examples/s-ribbon/prompt.md`](examples/s-ribbon/prompt.md).)*
+*(See the full AI walkthrough and measurements in [`examples/s-ribbon/prompt.md`](examples/s-ribbon/prompt.md).)*
 
 ### Construction Sheet & Geometric Spec (HD)
 
