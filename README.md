@@ -127,6 +127,6 @@ python3 scripts/measure_image.py selftest      # needs Pillow
 python3 scripts/animate_logo.py selftest       # --browser also compares pictures (Chrome, Pillow)
 ```
 
-## Status
+## Limitations
 
-See [BACKLOG.md](BACKLOG.md) for known limits and planned work.
+See [LIMITATIONS.md](LIMITATIONS.md) for what the skill cannot do yet.
