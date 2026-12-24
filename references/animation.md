@@ -35,6 +35,8 @@ The script picks one per shape and prints its choice.
 | `pour` | ribbon, S, Z, bent band | fills from its outer tip along its middle line | middle line of the shape |
 | `bloom` | anything else | corner circles and the largest inner circle appear, then widen until they fill it | corner circles |
 
+The formulas, times and thresholds are in `references/math.md`, section 11.
+
 Worked out without asking:
 
 - **An overlap colour** (a shape that is exactly where two parts cover each other) follows those two parts.

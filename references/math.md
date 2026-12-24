@@ -1,8 +1,9 @@
 # Construction formulas
 
-The formulas behind `scripts/geom.py`. Coordinates are SVG style: y grows downward. A line is
+The formulas and rules behind the scripts: sections 1 to 6 are `geom.py`, the others name their script. Coordinates are SVG style: y grows downward. A line is
 written as a point `p` and a direction `d`; `u` = d/|d|; `perp(v)` = (−vy, vx); `×` = 2D cross
-product (ax·by − ay·bx). `python3 scripts/geom.py selftest` checks every formula numerically.
+product (ax·by − ay·bx). `python3 scripts/geom.py selftest` checks the formulas of
+sections 1 to 6 numerically; the other scripts have a `selftest` too.
 
 ## Contents
 
@@ -13,7 +14,12 @@ product (ax·by − ay·bx). `python3 scripts/geom.py selftest` checks every for
 5. Ellipses and ovals
 6. Golden figures
 7. Snapping a measured logo
-8. How to use them in a logo
+8. How the report measures a drawing
+9. Optical spacing
+10. Reading an image
+11. Motion
+12. Splitting the drawing into areas
+13. How to use them in a logo
 
 ## 1. Golden numbers and Fibonacci
 
@@ -128,7 +134,145 @@ whole drawing at once.
 - **Was it golden already?** The same fit is run on random logos (same number of sizes, each moved
   by up to 25%, own best scale). When many of them fit as well as the real one, the fit is chance.
 
-## 8. How to use them in a logo
+## 8. How the report measures a drawing
+
+`golden_logo.py` measures what is visible, not what was typed. `tone(p)` is the fill of the topmost shape at
+p, or nothing.
+
+- **Probe.** The straight way from boundary point p to boundary point q counts only when the tone
+  is the same all the way and different just outside both ends (0.3 units). Same tone = a
+  thickness; no tone = a gap. An edge hidden under the same colour is therefore not measured.
+- **Two sides:** parallel within 0.5°, side by side over at least 10% of the shorter one (3 units
+  or more). Distance = difference of their offsets n·p. It is a thickness only up to twice the
+  shared run, otherwise it is the length of a bar.
+- **Two curves:** same centre: |r1 − r2|; apart: d − r1 − r2; one inside the other: |r1 − r2| − d,
+  the thinnest place.
+- **A side and a curve:** d(centre, line) − r, when the foot of the centre lies on the side.
+- White wider than the logo's shorter side / φ² is not a gap that somebody drew.
+- **Almost touching:** tangency or a shared centre is missed by more than 0.05 but less than
+  0.02·r + 0.5 (r = the smaller radius).
+- **A turn** (section 4): two corners whose sides are parallel at the same distance t. It needs R = r + t.
+- **On the grid:** a size of section 1, or a radius that is such a size ± a wall that is one, with
+  the same centre; on a square grid also n·u/2.
+
+## 9. Optical spacing
+
+`spacing.py` measures neighbours a and b on 160 lines through their shared zone of height H.
+
+- On line y the edge of a ends at a(y), the edge of b starts at b(y). A = max a(y), B = min b(y).
+- White that reaches into a letter, never counted deeper than D = 0.15·H:
+  w_a = mean of min(D, A − a(y)), w_b = mean of min(D, b(y) − B); a line that misses the letter counts D.
+- **Optical gap = (B − A) + w_a + w_b.** Two straight stems have w = 0, so optical = box gap.
+- **Target** = median of the letter gaps (or `"gap"`); tolerance = the larger of 2 and 10%.
+- **Move** = target − optical. The new box gap is a token when that stays within the tolerance,
+  otherwise the nearest even number, and never under the floor 2·fib(H/26), about H/13 (`fib` = nearest
+  Fibonacci number).
+- **Symbol to name:** kept between φ and φ³ (1.618 to 4.236) times the letter gap.
+
+## 10. Reading an image
+
+- **Content:** a pixel belongs to the logo when its largest channel difference from the background is
+  over 48. Grey values would hide pale yellow on white.
+- **Overlap** (`measure_image.py --compare`): IoU = |A ∩ B| / |A ∪ B|. Mean distance between the
+  outlines = (|A ∪ B| − |A ∩ B|) / length of the outline. Without a `reference` block, scale and place
+  are searched in steps of 4 pixels, halved down to 0.25.
+- **Edge directions** (`propose_grid.py`): the gradient direction, weighted by its strength, in 36 bins of
+  5°. *Axis* = share within about 7° of level or upright, *slant* = the largest group of three other bins,
+  *curved* = the rest. Mean stroke = 2 · area / perimeter.
+- **Score of a family** = 2 per style word + 3 · max(0, share − s) / (1 − s), with s = 0.45 for curved
+  (circles), 0.55 for axis (squares), 0.30 for slant (lines). When nothing is known the order is circles,
+  lines, squares.
+- **Weight** without a style word: the one with the smallest |ln(stroke/height of the chain ÷ the same
+  in the image)|.
+
+## 11. Motion
+
+`animate_logo.py` computes 60 drawings per second and keeps the ones it needs. Every size below is a
+share of the finished one: 0 = nothing, 1 = the logo.
+
+**Easing**, x clamped to 0..1:
+
+- `smooth` x²(3 − 2x): speed 0 at both ends. `smoother` x³(6x² − 15x + 10): acceleration 0 there too.
+- `spring(t; f, ζ)` = 1 − e^(−ζωt)·(cos ω_d t + (ζω/ω_d)·sin ω_d t), ω = 2πf, ω_d = ω√(1 − ζ²). It
+  starts at speed 0 and overshoots by e^(−πζ/√(1 − ζ²)): 11% at ζ = 0.58, 2% at ζ = 0.80.
+- `leave` (1 − smoother(x))·(1 + 0.16·sin(π·smooth(x))): from 1 to 0 without a snap.
+- Every move but `pour` and `bloom` blends what is left of its springs into exactly 1 during its last 0.40 s.
+
+| Move | in (s) | out (s) | main size f / ζ | second size f / ζ |
+|---|---|---|---|---|
+| `drop` | 2.10 | 0.94 | length 1.55 / 0.58 | width 1.90 / 0.52 |
+| `stretch` | 1.52 | 0.68 | length 1.55 / 0.58 | width 1.90 / 0.52 |
+| `grow` | 1.52 | 0.68 | size 1.45 / 0.58 | hole 1.60 / 0.54, 0.26 s later |
+| `open` | 1.52 | 0.68 | size 1.90 / 0.66 | height 1.45 / 0.54, 0.16 s later |
+| `sweep` | 1.52 | 0.68 | length 1.25 / 0.80 | |
+| `pour` | 1.20 | 0.84 | 1 − (1 − x)²(1 + 0.6x) | |
+| `bloom` | 1.52 | 0.76 | dots 2.20 / 0.60 | then 0.84 s `smooth` |
+
+(`selftest` compares this table with the code.)
+
+**Shapes**
+
+- **Scaling about a point:** p → A + k(p − A), radii × k. A circle that touches a line through A, or
+  another circle at A, still touches it at every k. So A is the point of tangency; for a circle on the
+  baseline beside another part it is the corner of its box where its two tangent lines meet.
+- **Bar as a ball:** born with length = width W. It falls as s(t) = S(1 − (t/0.46)²), 20% longer and
+  1/1.2 as wide at the end, and flattens in 0.12 s to 0.62 W by 1.32 W. While length/width goes from
+  1 to 2.4, the corners turn from quarter ellipses (w/2, h/2) into the bar's own radii.
+- **Radii that do not fit** (r/tan(θ/2) at both ends longer than the side): all radii × the smallest
+  side/needed.
+- **A bar gives way** when a circle grows against it: 5.5°·e^(−4.6t)·sin(3.1πt).
+- **Arc:** way = lead + ((R + r)/2)·angle. The first piece, as long as the wall, is scaled up from the tip.
+- **Pour, the middle line:** the shape is cut into cells (44 along its longer side); the shortest way inside the
+  shape from the outer tip to each cell is Dijkstra's algorithm over 8 neighbours. The cells are
+  sorted into 12 equal steps of that way, and the averages of the steps are the line. Brush radius b = the
+  largest distance from the shape to the line. It counts as a ribbon when line ≥ 2.6·b and at most 2% of the
+  cells would be uncovered too early. The line starts and ends 1.04·b outside the shape, so nothing pops in.
+- **Bloom:** seeds are the convex corner circles with r ≥ 5% of the shape, and the largest circle that fits inside when it
+  is 1.25 times larger than those. Each point belongs to its nearest seed; a seed widens to its
+  farthest point. Those circles cover the shape, whatever it looks like.
+- **Overlap colour:** a shape counts as A ∩ B when at least 94% of A ∩ B and itself coincide. It is drawn as B
+  clipped by A in every frame.
+- **Pairs:** b is a turned by 180° or mirrored about the middle of the logo, within 0.4% of its size.
+
+**Order in time:** beat = 0.42 s up to 3 parts, 0.26 up to 6, 0.16 up to 11, else 0.10, and never more than
+1.78/(n − 1). Leaving in reverse order, min(0.42, 0.84/(n − 1)) apart. After a `drop` the others wait
+0.58 s more, until the ball has landed.
+
+**Drawing it safely**
+
+- **No arc of 180° in a moving path.** An SVG arc is stored as end points and radius; the centre is
+  √(r² − (chord/2)²) from the middle of the chord. For a half circle that is 0, and a rounding error δ of r
+  turns it into √(2rδ): r = 178 and δ = 0.1 give 6 units, and the circle wobbles. In pieces of at most 90° the
+  error stays about as small as δ. `render_shape(..., fine=True)` writes them that way.
+- **Keyframes** are thinned like Douglas–Peucker: a frame is dropped when the straight line between its
+  neighbours is within 0.01% of the logo's size in every number. Where the kind of path changes, the old one is
+  held for one frame, because two different paths cannot be blended.
+- **Motion blur** in the MP4: the average of n moments over half a frame (a 180° shutter), n = 1 to
+  12, one for every 2 pixels travelled. At rest n = 1 and the logo is sharp.
+
+**Colours on dark:** contrast = (L₁ + 0.05)/(L₂ + 0.05), L = 0.2126 R + 0.7152 G + 0.0722 B in linear
+light (WCAG). A colour changes when it is under 2 against the background and more than 15% of its outline borders
+on it. With L < 0.02 it becomes #F8FAFC; others keep their hue and get lighter up to a contrast of 3. When two
+colours that differed (≥ 2) would then look alike (< 1.5), all neutral colours are turned over instead.
+
+## 12. Splitting the drawing into areas
+
+`coloring_page.py` turns the construction into closed areas (the faces of a planar arrangement).
+
+1. Scale so that the longer side of the logo is 1/φ of a square of 555 units: the tolerances below then
+   suit every logo. Edge lines run to the border of the square; equal curves are kept once.
+2. Compute the exact points where curves cross or touch. A pair that misses tangency by less than 0.4 is
+   taken as tangent, otherwise two lines a hair apart would leave slivers.
+3. Sample each curve through those points and cross the short pieces; points within 0.08 become one node.
+4. Drop loose ends (nodes with one neighbour, repeatedly).
+5. Walk the areas: arriving from u at v, continue with the neighbour just before u in the order of
+   angles around v. Every direction of every piece is used once. The signed area Σ(xᵢyᵢ₊₁ − xᵢ₊₁yᵢ)/2 is positive
+   for an area and negative for the outside of a separate group, which becomes a hole in the smallest area
+   around it.
+6. Runs of pieces from one circle or ellipse are written as one exact arc again, never as short lines.
+7. **Reading a selection:** the chosen areas of one colour are merged by cancelling every piece that two of them share.
+
+## 13. How to use them in a logo
 
 1. Set the tokens (a, g, r, R, angle, grid unit).
 2. Write every side as a line (point + direction) and every curve as a circle.

@@ -57,7 +57,7 @@ are in English.
 | `references/from-logo.md` | measure-first path: measuring, snapping, what to check |
 | `references/grids.md` | grid choices: Fibonacci circles, modular squares, lines and angles, ellipses, more |
 | `references/animation.md` | the moves, choosing another one, dark colours, what to check |
-| `references/math.md` | the formula behind each function, for explaining or checking a calculation |
+| `references/math.md` | every formula and algorithm: construction, snapping, measuring, spacing, image reading, motion |
 | `assets/example-s-ribbon.json` | reference spec: image-to-grid S-ribbon (full walkthrough in `examples/s-ribbon/`) |
 
 Run the scripts from this skill's folder. `measure_image.py` needs Pillow; the others need only

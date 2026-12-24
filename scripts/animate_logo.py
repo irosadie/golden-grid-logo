@@ -53,6 +53,9 @@ BEATS = (0.42, 0.26, 0.16, 0.10, 0.06)      # seconds between parts, the token c
 FALL, SQUASH = 0.46, 0.12
 SETTLE = 0.40                               # the last part of a move: what is left of the spring fades out
 DARK, PALE = "#0F172A", "#F8FAFC"
+SPRINGS = {"drop": ((1.55, 0.58), (1.90, 0.52)), "stretch": ((1.55, 0.58), (1.90, 0.52)),   # (swings per second,
+           "grow": ((1.45, 0.58), (1.60, 0.54)), "open": ((1.90, 0.66), (1.45, 0.54)),      # damping) of the
+           "sweep": ((1.25, 0.80),), "bloom": ((2.20, 0.60),)}                              # two sizes
 MOVES = ("drop", "stretch", "grow", "open", "sweep", "pour", "bloom")
 
 
@@ -286,6 +289,7 @@ class Part:
 
     # channels are (size, second size, lift); at rest (1, 1, 0)
     def enter(self, u):
+        one, two = (SPRINGS[self.move] * 2)[:2]
         if self.move == "drop":
             ball = self.bar["width"] / self.bar["length"]
             if u < FALL:
@@ -296,16 +300,16 @@ class Part:
                 k = math.sin((u - FALL) / SQUASH * math.pi / 2)
                 return ball * mix(1.2, 0.62, k), mix(1 / 1.2, 1.32, k), 0.0
             u -= FALL + SQUASH
-            return mix(ball * 0.62, 1, spring(u, 1.55, 0.58)), mix(1.32, 1, spring(u, 1.9, 0.52)), 0.0
+            return mix(ball * 0.62, 1, spring(u, *one)), mix(1.32, 1, spring(u, *two)), 0.0
         if self.move == "stretch":
             ball = self.bar["width"] / self.bar["length"]
             k = smooth(u / 0.26)                    # the ball is still growing when it starts to stretch
-            return k * mix(ball, 1, spring(u - 0.10, 1.55, 0.58)), k * mix(1.16, 1, spring(u - 0.10, 1.9, 0.52)), 0.0
+            return k * mix(ball, 1, spring(u - 0.10, *one)), k * mix(1.16, 1, spring(u - 0.10, *two)), 0.0
         if self.move == "grow":
-            return spring(u, 1.45, 0.58), spring(u - 0.26, 1.6, 0.54), 0.0
+            return spring(u, *one), spring(u - 0.26, *two), 0.0
         if self.move == "open":
-            return spring(u, 1.9, 0.66), spring(u - 0.16, 1.45, 0.54), 0.0
-        return spring(u, 1.25, 0.80), 1.0, 0.0           # sweep
+            return spring(u, *one), spring(u - 0.16, *two), 0.0
+        return spring(u, *one), 1.0, 0.0           # sweep
 
     def go(self, v):
         """The way out, v from 0 to 1."""
@@ -414,7 +418,7 @@ class Part:
             return cover
         if now[0] == "in":
             u = now[1] - 0.42 * late
-            return max(0.0, own * spring(u, 2.2, 0.6)) + (cover - own) * smooth((u - 0.26) / 0.84)
+            return max(0.0, own * spring(u, *SPRINGS["bloom"][0])) + (cover - own) * smooth((u - 0.26) / 0.84)
         x = clamp((now[1] - 0.3 * (1 - late)) / 0.7)
         return mix(cover, own, smooth(x / 0.68)) * (1 - smooth((x - 0.68) / 0.32))
 
@@ -1396,6 +1400,17 @@ def selftest(browser=False):
     asked = animate({"shapes": [dict(id="o", type="circle", center=[0, 0], r=110, fill="#1E3A8A")],
                      "motion": {"dark": {"background": "#000000", "fills": {"#1e3a8a": "#FFFFFF"}}}})
     ok(asked["swapped"] == {"#1E3A8A": "#FFFFFF"} and 'fill="#000000"' in asked["files"]["logo-loop-dark.svg"], "dark colours by hand")
+
+    # references/math.md says what the code does
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "references", "math.md"), encoding="utf-8") as fh:
+        rows = re.findall(r"^\| `(\w+)` \| ([\d.]+) \| ([\d.]+) \|(.*)$", fh.read(), re.M)
+    ok({r[0] for r in rows} == set(MOVES), f"math.md lists other moves: {[r[0] for r in rows]}")
+    p = copy.copy(stem)
+    for move, inward, outward, rest in rows:
+        p.move = move
+        ok((float(inward), float(outward)) == (p.length, p.exit), f"math.md has other times for {move}")
+        pairs = tuple((float(a), float(b)) for a, b in re.findall(r"([\d.]+) / ([\d.]+)", rest))
+        ok(pairs == SPRINGS.get(move, ()), f"math.md has other springs for {move}: {pairs}")
 
     # the user's choices
     base = examples()["b"]
