@@ -30,7 +30,8 @@ stay.
    python3 scripts/propose_grid.py --image old-logo.png --out grid/            # or both flags
    ```
 
-   It writes `grid-options.svg` (three specimens side by side), `grid-<family>.json` (starter
+   It writes `grid-options.svg` (three specimens side by side; `grid-options-preview.svg` is the
+   same on a square canvas, for previews), `grid-<family>.json` (starter
    specs) and `grid-options.json`. An image only decides the order and, for each family, the
    weight whose stroke : height is closest; it gives no size. The image reading is a rough guess from edge directions, so look at the image yourself
    and add `--brief` words when the order is wrong.

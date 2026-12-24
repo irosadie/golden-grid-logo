@@ -7,7 +7,8 @@ Usage: python3 propose_grid.py --out OUTDIR [--brief "round, bold, modular"] [--
 Three grid families are always proposed, best match first:
   circles  tangent Fibonacci circles          squares  modular square cells
   lines    one golden angle and parallel gaps
-Writes OUTDIR/grid-options.svg (the three specimens side by side), OUTDIR/grid-<family>.json
+Writes OUTDIR/grid-options.svg (the three specimens side by side) and
+grid-options-preview.svg (the same on a square canvas), OUTDIR/grid-<family>.json
 (a starter spec for golden_logo.py: replace its specimen shapes with the logo) and
 OUTDIR/grid-options.json (the tokens).
 
@@ -182,7 +183,7 @@ def chain(family, weight, brief=""):
 
 
 # ---------------------------------------------------------------- output
-def options_svg(options):
+def options_svg(options, square=False):
     """The specimens side by side, on their own guides, at one common scale."""
     col, height, parts = 560, 760, []
     zoom = 440 / max(o["tokens"]["cap"] + 2 * o["tokens"].get("unit", 0) for o in options)   # one scale for all
@@ -222,8 +223,10 @@ def options_svg(options):
         rows.append(row)
         parts += [golden_logo.text(left, 654 + 24 * k, s, 17, "#334155") for k, s in enumerate(rows)]
     w = col * len(options)
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {height}" width="{w}" height="{height}">'
-            f'<rect width="{w}" height="{height}" fill="#FFFFFF"/>' + "".join(parts) + "</svg>\n")
+    h = max(w, height) if square else height          # previewers such as qlmanage crop other shapes
+    top = (height - h) // 2
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 {top} {w} {h}" width="{w}" height="{h}">'
+            f'<rect y="{top}" width="{w}" height="{h}" fill="#FFFFFF"/>' + "".join(parts) + "</svg>\n")
 
 
 def propose(brief, traits):
@@ -257,6 +260,9 @@ def selftest():
             golden = t["stroke"] / t["gap"] if f == "lines" else t["cap"] / t["x_height"]
             ok(abs(golden / PHI - 1) < 0.01, f"{f} {w}: {golden:.3f} is not phi")
             ok(weight_near(f, t["stroke"] / t["cap"]) == w, f"{f} {w} is found again from its stroke")
+    specimens = propose("round", None)
+    for square, size in ((False, 'width="1680" height="760"'), (True, 'width="1680" height="1680"')):
+        ok(size in options_svg(specimens, square).split(">")[0], f"specimen sheet, square={square}")
     with tempfile.TemporaryDirectory() as tmp:
         runs = []
         for f in FAMILIES:
@@ -304,9 +310,11 @@ def main():
         print("   " + json.dumps(opt["tokens"]))
     with open(os.path.join(args.out, "grid-options.svg"), "w", encoding="utf-8") as fh:
         fh.write(options_svg(options))
+    with open(os.path.join(args.out, "grid-options-preview.svg"), "w", encoding="utf-8") as fh:
+        fh.write(options_svg(options, square=True))
     with open(os.path.join(args.out, "grid-options.json"), "w", encoding="utf-8") as fh:
         json.dump([{k: v for k, v in o.items() if k != "spec"} for o in options], fh, indent=1)
-    print("written: grid-options.svg, grid-options.json, " +
+    print("written: grid-options.svg, grid-options-preview.svg, grid-options.json, " +
           ", ".join(f"grid-{o['family']}.json" for o in options))
 
 

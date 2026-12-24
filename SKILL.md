@@ -130,7 +130,7 @@ Python 3. The MP4 and the frames to check also need Chrome (or Edge, Chromium) a
    | oval, eye, egg | ellipse, or a four-centre oval when the thickness must be even | `"type": "ellipse"` |
    | modular, pixel, UI icon | square grid | `"grids": ["square"]`, `square_grid` |
    | flowing curve | tangent Fibonacci circles | `construction.circles` |
-   | hook, J, open ring, g tail | ring segment with exact arcs | `"type": "arc"` |
+   | hook, J, open ring, g tail | ring segment with exact arcs, under 360° (a full ring is a circle with a hole) | `"type": "arc"` |
 
 4. **Compute positions with `geom.py`, not by eye.** Every important point comes out of a
    formula: line intersection, tangent point, corner circle, golden cut. For example:

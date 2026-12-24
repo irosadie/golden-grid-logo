@@ -147,7 +147,8 @@ def round_polygon(shape, warnings, fine=False):
 def arc_band(shape, warnings, fine=False):
     """A ring segment with exact arcs, for hooks and open curves: {"type": "arc", "center", "r" (outer),
     "inner", "from", "to" (degrees, clockwise on screen from the +x axis), "lead" (straight stem before
-    the start, 0 for none), "radii" (one corner radius)}."""
+    the start, 0 for none), "radii" (one corner radius)}. The sweep "to" - "from" is under 360 degrees
+    and longer than what the corners of the ends take up."""
     (cx, cy), R, r = shape["center"], shape["r"], shape["inner"]
     a0, a1 = math.radians(shape["from"]), math.radians(shape["to"])
     lead, k = shape.get("lead", 0), shape.get("radii", 0)
@@ -156,6 +157,15 @@ def arc_band(shape, warnings, fine=False):
     out_u, fwd = (math.cos(a0), math.sin(a0)), (-math.sin(a0), math.cos(a0))
     if not 0 < r < R or a1 <= a0 or k * 2 > R - r:
         raise SystemExit(f"{shape.get('id')}: an arc needs 0 < inner < r, from < to and radii <= half the band")
+    # outside these two limits the path wraps round and draws something else, without any error
+    if a1 - a0 >= 2 * math.pi - 1e-9:
+        raise SystemExit(f"{shape.get('id')}: an arc sweeps less than 360 degrees, not {n2(shape['to'] - shape['from'])}; "
+                         "a full ring is a circle with a hole")
+    ends = 1 if lead else 2
+    least = ends * math.asin(k / (r + k))
+    if k and a1 - a0 <= least:
+        raise SystemExit(f"{shape.get('id')}: an arc of {n2(shape['to'] - shape['from'])} degrees cannot hold r{n2(k)} "
+                         f"corners; sweep more than {n2(math.degrees(least))} degrees or use a smaller radius")
 
     def end_corner(angle, sign, outer):
         """(tangent point on the arc, its angle, tangent point on the radial cut, centre)"""
@@ -923,6 +933,20 @@ def selftest():
     # sizes of arcs and ellipses are checked like any other
     hook = dict(id="h", type="arc", center=[0, 0], r=110, inner=42, to=180)
     ok(run([dict(hook, **{"from": 0})])[0], "circle radii: 42 (2 x 21), 110 (2 x 55)", "thickness: 68", "no warnings")
+
+    def refused(**change):
+        try:
+            arc_band(dict(hook, **{"from": 0, **change}), [])
+        except SystemExit as e:
+            return str(e)
+        return "accepted"
+    ok(refused(to=360), "less than 360 degrees")
+    ok(refused(to=411), "less than 360 degrees", "not 411")
+    ok(refused(to=5, radii=10), "cannot hold r10 corners")        # it would draw most of a ring
+    ok(refused(to=22, radii=10), "sweep more than 22.17")          # two ends, 11.1 degrees each at inner 42
+    ok(refused(to=23, radii=10), "accepted")
+    ok(refused(to=12, radii=10, lead=68), "accepted")             # a stem leaves one end to fit
+    ok(refused(to=359), "accepted")
     ok(run([dict(hook, r=113, inner=41, **{"from": 0})])[0], "off the golden grid: 41, 72, 113", "not even: 41, 113")
     ok(run([dict(id="e", type="ellipse", center=[0, 0], rx=123, ry=71)])[0], "off the golden grid: 71, 123")
     # concentric partners: a radius that follows from a token and a wall is on the grid
