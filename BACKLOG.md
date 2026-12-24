@@ -1,28 +1,29 @@
 # Backlog
 
-## Two ways to build a grid (idea, not started)
+## Done
 
-Both paths build a new grid that follows the skill rules. They differ in where the sizes come from.
+- **Two ways to build a grid**: rule-first (`scripts/propose_grid.py`, `references/from-prompt.md`)
+  and measure-first (`scripts/snap_logo.py`, `references/from-logo.md`), with step 1 of SKILL.md
+  split into the two paths.
+- **Audit of the logic and the maths** (December 2026). Rewritten: `snap_logo.py` (from rounding
+  each point to one constrained least-squares solve that keeps tangency, concentric parts and
+  symmetry), the circle fit (no inward bias on short arcs), the measuring code of
+  `golden_logo.py` (hidden edges, curves against sides, near misses, arcs and ellipses checked like
+  every size, logo without background). Corrected: the ellipse ring rule, golden angles, the
+  weights and proportions of `propose_grid.py`, pale colours in `measure_image.py`. New:
+  `measure_image.py --compare`, `geom.oval_from_radius`, and a test for chance in the snap report.
 
-1. **Rule-first grid (from scratch).** The grid is chosen by the rules. The AI proposes 2 to 3
-   size chains on different grids (Fibonacci circles, modular squares, lines and angles), and the
-   user picks one. The shape is then built on that grid.
-   - Input: a text brief (for example "round, bold, modular"), or an image, or both.
-   - With an image, the shape, parts and proportions are copied as closely as the grid allows.
-     No measured size is taken from the image; every size comes from the chosen chain.
-   - Works with text only, without any image.
-2. **Measure-first grid (from an existing logo).** The image is the source of truth for the
-   shape. Sizes are measured from it (`measure_image.py`, `geom.py fit-circle`), each one is
-   snapped to the nearest grid token, and the difference is shown in percent. The spec is the
-   gridded form of that image, so this path behaves like `trace` mode, with rounding.
-   - Input: an image only.
-   - If one size is too far from any token, keep it off the grid and warn, instead of forcing
-     it. The grid-first rule is weaker in this path, and the report should say so.
-   - `trace` mode is only for an exact copy.
+## Known limits (open)
 
-What is needed:
-- Path 1: a chain chooser that takes a brief or an image and proposes 2 to 3 chains, and
-  `references/from-prompt.md`.
-- Path 2: `scripts/snap_logo.py` (size-to-grid matching and a table of differences), and
-  `references/from-logo.md`.
-- Step 1 of SKILL.md split into the two paths above.
+- `propose_grid.py` reads English style words only, and its specimens are generic shapes, not the
+  user's logo.
+- Reading an image for the grid choice is a rough guess from edge directions.
+- `snap_logo.py` works on a spec. Points and curves still have to be read from the image by hand;
+  there is no automatic tracing.
+- `snap_logo.py` takes places closer than 0.8% of its shorter side as one, so it flattens a small deliberate
+  overshoot, and it does not solve arc ends or gaps next to an ellipse.
+- Snapping an already snapped logo again can still move a part by a few units when its sizes exclude
+  each other (7 of 180 random logos). Snap the measurement, not the result.
+- Gaps between an ellipse and anything else are not measured by `golden_logo.py`.
+- Stacked layouts (symbol above name) are not covered by `spacing.py`.
+- Curves other than circle arcs and ellipses are not supported by the spec.

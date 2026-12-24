@@ -16,7 +16,9 @@ Command line:
     python3 geom.py golden 343                   golden cuts and the phi series of a length
     python3 geom.py fit-circle 0,55 55,0 39,39   least-squares circle through read-off points
     python3 geom.py oval 144 89                  four-centre oval (circle arcs only) for an ellipse
+    python3 geom.py oval 288 178 110             the same with the small radius chosen by you
 """
+import bisect
 import math
 import sys
 
@@ -27,6 +29,8 @@ RATIOS = [("1 : 1", 1.0), ("1 : phi", PHI), ("1 : sqrt2", 2 ** 0.5), ("1 : sqrt3
           ("9 : 16", 16 / 9), ("1 : phi^2", PHI ** 2)]
 GOLDEN_ANGLES = [(0.0, "horizontal"), (90.0, "vertical"), (math.degrees(math.atan(1 / PHI)), "arctan(1/phi)"),
                  (math.degrees(math.atan(PHI)), "arctan(phi)"), (math.degrees(math.atan(1 / PHI ** 2)), "arctan(1/phi^2)"),
+                 (math.degrees(math.acos(1 / PHI)), "arccos(1/phi)"), (math.degrees(math.asin(1 / PHI)), "arcsin(1/phi)"),
+                 (math.degrees(math.atan(PHI ** 2)), "arctan(phi^2)"),
                  (36.0, "pentagon 36"), (72.0, "pentagon 72"),
                  (45.0, "45"), (30.0, "30"), (60.0, "60")]
 GOLDEN_SWEEP = 360 / PHI ** 2          # 137.5 deg, the golden angle of phyllotaxis
@@ -43,33 +47,61 @@ def is_even(v, tol=0.05):
     return abs(v - 2 * round(v / 2)) <= tol
 
 
+# The size system, in even numbers. One chain (each step x phi), plus the two sizes a chain
+# token brings with it: its diameter and, when even, its half (the full round end of a stroke).
+CHAIN = [2 * f for f in FIB if f > 1]                                  # 4 6 10 16 26 42 68 110 178 288 466 ...
+SIZES = sorted({v for c in CHAIN for v in (c, 2 * c, c // 2) if v >= 4 and v % 2 == 0 and (v != c // 2 or c % 4 == 0)})
+ROUND_WIDTHS = [v for v in SIZES if v % 4 == 0 and v // 2 in SIZES]     # stroke widths whose round end is a size too
+
+
 def on_grid(v, tol=0.05):
-    """True for a Fibonacci number, its double, or 4 x (the diameter of a doubled radius)."""
+    """True for a Fibonacci number, its double, or 4 x (the diameter of a doubled radius).
+
+    Odd values pass here; is_even is the separate test that rejects them.
+    """
     return any(abs(v - k * f) <= tol for k in (1, 2, 4) for f in FIB)
 
 
-def grid_name(v, tol=0.6):
-    """'55 (Fibonacci)', '42 (2 x 21)', '47 (13 + 34)' or '66 (off grid)'."""
-    for f in FIB:
-        if abs(v - f) < tol:
-            return f"{_n(v)} (Fibonacci)"
-    for f in FIB:
-        if abs(v - 2 * f) < tol:
-            return f"{_n(v)} (2 x {f})"
-    for f in FIB:
-        if abs(v - 4 * f) < tol:
-            return f"{_n(v)} (4 x {f})"
-    for a in FIB:
-        for b in FIB:
-            if a <= b and abs(v - a - b) < tol:
-                return f"{_n(v)} ({a} + {b})"
-    return f"{_n(v)} (off grid)"
+def nearest_size(v, sizes=None):
+    """The size of the system closest to v (in percent of v that is also the closest in units)."""
+    sizes = sizes or SIZES                     # always sorted
+    i = bisect.bisect_left(sizes, v)
+    return min(sizes[max(0, i - 1):i + 1], key=lambda s: abs(s - v))
+
+
+def sum_of_two(v, tol=0.05):
+    """(a, b) when v is a sum of two chain tokens from 10 up, allowed for overall lengths only; else None."""
+    for a in CHAIN:
+        for b in CHAIN:
+            if a >= b >= 10 and abs(v - a - b) <= tol:
+                return a, b
+    return None
+
+
+def chance_on_grid(rel_tol, lo=10.0, hi=400.0, samples=4000):
+    """Share of random sizes that lie within rel_tol of a size of the system. Snapping proves
+    nothing about the original unless far more of its sizes fit than this."""
+    hits = 0
+    for k in range(samples):
+        v = lo * (hi / lo) ** ((k + 0.5) / samples)
+        hits += abs(nearest_size(v) - v) <= rel_tol * v
+    return hits / samples
+
+
+def grid_name(v, tol=0.1):
+    """'55 (Fibonacci)', '42 (2 x 21)', '126 (110 + 16)' (two chain tokens) or '66 (off grid)'."""
+    for k in (1, 2, 4):
+        for f in FIB:
+            if abs(v - k * f) <= tol:
+                return f"{_n(v)} (Fibonacci)" if k == 1 else f"{_n(v)} ({k} x {f})"
+    pair = sum_of_two(v, tol)
+    return f"{_n(v)} ({pair[0]} + {pair[1]})" if pair else f"{_n(v)} (off grid)"
 
 
 def nearest_ratio(w, h):
     """(name, value, error %) of the named ratio closest to long/short."""
     r = max(w, h) / min(w, h)
-    name, value = min(RATIOS, key=lambda nv: abs(nv[1] - r))
+    name, value = min(RATIOS, key=lambda nv: abs(math.log(nv[1] / r)))      # relative distance: ratios multiply
     return name, r, (r - value) / value * 100
 
 
@@ -87,10 +119,8 @@ def angle_name(deg, tol=0.35):
     """Name an edge direction, folded to 0..90 so that mirrored slopes count as the same angle."""
     a = deg % 180
     a = min(a, 180 - a)
-    for value, name in GOLDEN_ANGLES:
-        if abs(a - value) < tol:
-            return a, name
-    return a, None
+    value, name = min(GOLDEN_ANGLES, key=lambda vn: abs(vn[0] - a))
+    return a, name if abs(a - value) < tol else None
 
 
 # ---------------------------------------------------------------- vectors
@@ -201,29 +231,82 @@ def circle_3_points(a, b, c):
 
 
 def fit_circle(points):
-    """Least-squares circle (Kasa): x^2 + y^2 + D x + E y + F = 0, centre (-D/2, -E/2), r = sqrt(cx^2 + cy^2 - F)."""
-    if len(points) < 3:
+    """Best circle through read-off points: (centre, r, worst leftover distance)."""
+    return fit_circle_info(points)[:3]
+
+
+def fit_circle_info(points):
+    """(centre, r, worst leftover, standard error of r or None, arc covered in degrees).
+
+    Start: Kasa's algebraic fit, x^2 + y^2 + D x + E y + F = 0 by least squares. On its own it
+    pulls the radius inward on short arcs (110 reads as 103 on a 40 degree arc). So the result is
+    refined by Gauss-Newton on the real distances e_i = |p_i - c| - r, whose sum of squares is the
+    true least-squares circle. The standard error comes from s^2 (J^T J)^-1 and needs 4+ points.
+    """
+    n = len(points)
+    if n < 3:
         raise ValueError("need at least 3 points")
-    s = [[0.0] * 3 for _ in range(3)]
-    v = [0.0] * 3
-    for x, y in points:
+    mx, my = sum(p[0] for p in points) / n, sum(p[1] for p in points) / n
+    size = max(math.hypot(x - mx, y - my) for x, y in points)
+    if size < 1e-12:
+        raise ValueError("points do not define a circle")
+    q = [((x - mx) / size, (y - my) / size) for x, y in points]      # centred and scaled: well conditioned
+    a, v = [[0.0] * 3 for _ in range(3)], [0.0] * 3
+    for x, y in q:
         row, z = (x, y, 1.0), -(x * x + y * y)
         for i in range(3):
             v[i] += row[i] * z
             for j in range(3):
-                s[i][j] += row[i] * row[j]
-    d_, e_, f_ = _solve3(s, v)
-    c = (-d_ / 2, -e_ / 2)
-    r = math.sqrt(max(0.0, c[0] ** 2 + c[1] ** 2 - f_))
-    worst = max(abs(dist(p, c) - r) for p in points)
-    return c, r, worst
+                a[i][j] += row[i] * row[j]
+    d_, e_, f_ = _solve3(a, v)
+    cx, cy = -d_ / 2, -e_ / 2
+    r = math.sqrt(max(0.0, cx * cx + cy * cy - f_))
+    cost = lambda c0, c1, rr: sum((math.hypot(x - c0, y - c1) - rr) ** 2 for x, y in q)
+    now, jtj = cost(cx, cy, r), None
+    for _ in range(60):
+        jtj, g = [[0.0] * 3 for _ in range(3)], [0.0] * 3
+        for x, y in q:
+            d = math.hypot(x - cx, y - cy)
+            if d < 1e-12:
+                continue
+            row, err = ((cx - x) / d, (cy - y) / d, -1.0), d - r
+            for i in range(3):
+                g[i] -= row[i] * err
+                for j in range(3):
+                    jtj[i][j] += row[i] * row[j]
+        try:
+            step = _solve3(jtj, g)
+        except ValueError:
+            break
+        t = 1.0
+        while t > 1e-6 and cost(cx + t * step[0], cy + t * step[1], r + t * step[2]) > now:
+            t /= 2                                      # never accept a worse circle
+        if t <= 1e-6:
+            break
+        cx, cy, r = cx + t * step[0], cy + t * step[1], r + t * step[2]
+        now = cost(cx, cy, r)
+        if max(map(abs, step)) < 1e-12:
+            break
+    error = None
+    if n > 3 and jtj:
+        try:
+            error = math.sqrt(max(0.0, now / (n - 3) * _solve3(jtj, [0.0, 0.0, 1.0])[2])) * size
+        except ValueError:
+            pass
+    c = (mx + cx * size, my + cy * size)
+    r *= size
+    angles = sorted(math.atan2(y - c[1], x - c[0]) for x, y in points)
+    gaps = [b - a_ for a_, b in zip(angles, angles[1:])] + [angles[0] + 2 * math.pi - angles[-1]]
+    return c, r, max(abs(dist(p, c) - r) for p in points), error, 360 - math.degrees(max(gaps))
 
 
 def tangents_from_point(q, c, r):
     """Touch points of the two tangents from q: angle at the centre = acos(r / |qc|)."""
     d = dist(q, c)
-    if d <= r:
+    if d < r - 1e-9:
         return []
+    if d <= r + 1e-9:
+        return [q]                       # q is on the circle: it is the touch point itself
     base = math.atan2(q[1] - c[1], q[0] - c[0])
     a = math.acos(r / d)
     return [(c[0] + r * math.cos(base + s * a), c[1] + r * math.sin(base + s * a)) for s in (1, -1)]
@@ -257,8 +340,12 @@ def fillet_lines(p0, p1, p2, r):
     theta = angle between the edges, centre at r / sin(theta/2) along the bisector,
     tangent points at r / tan(theta/2) from p1. Returns (centre, touch on p1p0, touch on p1p2).
     """
+    if dist(p0, p1) < 1e-9 or dist(p1, p2) < 1e-9:
+        raise ValueError("a corner needs three different points")
     a, b = unit(sub(p0, p1)), unit(sub(p2, p1))
     th = math.acos(max(-1.0, min(1.0, dot(a, b))))
+    if th < 1e-6 or math.pi - th < 1e-6:
+        raise ValueError("no corner to round: the two sides are on one line")
     bis = unit(add(a, b))
     c = add(p1, mul(bis, r / math.sin(th / 2)))
     t = r / math.tan(th / 2)
@@ -272,6 +359,8 @@ def fillet_line_circle(p, d, c, big_r, r, side=1, inside=True):
     of radius big_r - r (touching from inside) or big_r + r (from outside).
     Returns [(centre, touch on line, touch on circle), ...].
     """
+    if inside and abs(big_r - r) < 1e-9:
+        return []                        # the same circle, not a corner
     q, _ = offset_line(p, d, side * r)
     out = []
     for o in circle_line(c, big_r - r if inside else big_r + r, q, d):
@@ -282,11 +371,17 @@ def fillet_line_circle(p, d, c, big_r, r, side=1, inside=True):
 
 
 def fillet_circles(c1, r1, c2, r2, r, inside1=False, inside2=False):
-    """Circle of radius r touching two circles: centre at r1 -/+ r from c1 and r2 -/+ r from c2."""
+    """Circle of radius r touching two circles: centre at r1 + r (outside) or |r1 - r| (inside) from c1,
+    likewise from c2. When r is the larger one, it touches a circle from around it: the touch
+    point is then on the far side, c - R (o - c)/|o - c|."""
+    d1, d2 = (abs(r1 - r) if inside1 else r1 + r), (abs(r2 - r) if inside2 else r2 + r)
+    if d1 < 1e-9 or d2 < 1e-9:
+        return []
     out = []
-    for o in circle_circle(c1, r1 - r if inside1 else r1 + r, c2, r2 - r if inside2 else r2 + r):
-        t1 = add(c1, mul(unit(sub(o, c1)), r1))
-        t2 = add(c2, mul(unit(sub(o, c2)), r2))
+    for o in circle_circle(c1, d1, c2, d2):
+        far1, far2 = inside1 and r > r1, inside2 and r > r2
+        t1 = add(c1, mul(unit(sub(o, c1)), -r1 if far1 else r1))
+        t2 = add(c2, mul(unit(sub(o, c2)), -r2 if far2 else r2))
         out.append((o, t1, t2))
     return out
 
@@ -331,7 +426,9 @@ def golden_ellipse(width):
 def ellipse_ring_thickness(rx, ry, t, samples=720):
     """Wall thickness of the ring between ellipses (rx, ry) and (rx - t, ry - t): (min, max).
 
-    An offset of an ellipse is not an ellipse, so this ring is never exactly even.
+    The wall is exactly t at the ends of both axes and thinner everywhere between them: the inner
+    ellipse reaches past the true offset, because |(rx c, ry s)| - |(t c, t s)| <= |((rx-t) c, (ry-t) s)|
+    (triangle inequality on the support functions). Only a circle ring is even.
     """
     inner = [(math.cos(k * 2 * math.pi / samples) * (rx - t), math.sin(k * 2 * math.pi / samples) * (ry - t))
              for k in range(samples)]
@@ -359,6 +456,19 @@ def four_centre_oval(a, b):
     c1 = intersect_lines(m, n, (0.0, 0.0), (1.0, 0.0))
     c2 = intersect_lines(m, n, (0.0, 0.0), (0.0, 1.0))
     return a - c1[0], c1[0], b + c2[1], c2[1]
+
+
+def oval_from_radius(a, b, r):
+    """Four-centre oval with semi-axes a > b and a chosen small radius r < b.
+
+    The arcs join smoothly when (a - r)^2 + (R - b)^2 = (R - r)^2, so the large radius is not
+    free: R = (a^2 + b^2 - 2 a r) / (2 (b - r)). Three of the four sizes can be tokens, never
+    all four by choice. Same return value as four_centre_oval.
+    """
+    if not 0 < r < b <= a:
+        raise ValueError("need 0 < r < b <= a")
+    big = (a * a + b * b - 2 * a * r) / (2 * (b - r))
+    return r, a - r, big, big - b
 
 
 # ---------------------------------------------------------------- golden figures
@@ -453,6 +563,47 @@ def selftest():
         rs, xs, rl, yl = four_centre_oval(a_, b_)
         ok(abs(dist((xs, 0), (0, yl)) - (rl - rs)) < 1e-6, "four_centre_oval tangent")
         ok(abs(xs + rs - a_) < 1e-9 and abs(rl - yl - b_) < 1e-9, "four_centre_oval axes")
+    for a_, b_, r_ in ((288, 178, 110), (144, 89, 55), (110, 68, 42)):
+        rs, xs, rl, yl = oval_from_radius(a_, b_, r_)
+        ok(abs(dist((xs, 0), (0, yl)) - (rl - rs)) < 1e-9 and abs(xs + rs - a_) < 1e-9 and abs(rl - yl - b_) < 1e-9,
+           "oval_from_radius")
+        base = four_centre_oval(a_, b_)
+        ok(all(abs(u - v) < 1e-6 for u, v in zip(base, oval_from_radius(a_, b_, base[0]))), "both ovals agree")
+    noise = random.Random(4)
+    for arc in (40, 90, 360):                # short arcs: the radius must not be pulled inward
+        got = []
+        for _ in range(200):
+            got.append(fit_circle([(500 + 110 * math.cos(math.radians(arc * i / 9)) + noise.gauss(0, 0.8),
+                                    400 + 110 * math.sin(math.radians(arc * i / 9)) + noise.gauss(0, 0.8))
+                                   for i in range(9)])[1])
+        ok(abs(sorted(got)[100] - 110) < 3, f"fit_circle on a {arc} degree arc: {sorted(got)[100]:.1f}")
+    for bad in ([(0, 0), (1, 1), (2, 2)], [(0, 0), (0.1, 0.3), (0.2, 0.6), (0.3, 0.9)], [(5, 5)] * 3):
+        try:
+            c_, r_ = fit_circle(bad)[:2]
+            ok(r_ > 1e6, "collinear points must not give a normal circle")
+        except ValueError:
+            ok(True, "")
+    for _ in range(100):                     # touching from inside, also when the new circle is the larger one
+        c1_, c2_ = (0.0, 0.0), (rnd.uniform(20, 60), 0.0)
+        for r_ in (20, 90):
+            for o, t1, t2 in fillet_circles(c1_, 50, c2_, 40, r_, inside1=True, inside2=True):
+                ok(abs(dist(o, t1) - r_) < 1e-6 and abs(dist(o, t2) - r_) < 1e-6 and abs(dist(c1_, t1) - 50) < 1e-6
+                   and abs(dist(c2_, t2) - 40) < 1e-6, "fillet_circles inside")
+    for deg in (20, 51.83, 70):              # measured on real lines, not by repeating the formula
+        d_ = direction(deg)
+        ok(abs(abs(point_line_distance((0.0, vertical_offset(68, math.tan(math.radians(deg)))), (0.0, 0.0), d_)) - 68) < 1e-9,
+           "vertical_offset")
+        ok(abs(abs(point_line_distance(offset_line((3.0, 4.0), d_, 42)[0], (3.0, 4.0), d_)) - 42) < 1e-9, "offset_line")
+    for t in (0.3, 1.2, 2.9):
+        e1, e2 = ellipse_point((5, 6), 80, 30, 25, t - 1e-6), ellipse_point((5, 6), 80, 30, 25, t + 1e-6)
+        ok(abs(cross(unit(sub(e2, e1)), ellipse_tangent((5, 6), 80, 30, 25, t))) < 1e-5, "ellipse_tangent")
+    ok(all(is_even(v) and on_grid(v) for v in SIZES), "every size is even and on the grid")
+    ok({10, 16, 26, 42, 68, 110, 178, 288} <= set(CHAIN) and all(abs(b / a - PHI) < 0.02 for a, b in zip(CHAIN[2:], CHAIN[3:])),
+       "chain steps are phi")
+    ok(set(ROUND_WIDTHS) >= {68, 84, 136} and 110 not in ROUND_WIDTHS, "round widths")
+    ok(grid_name(126) == "126 (110 + 16)" and grid_name(76) == "76 (off grid)" and grid_name(67.5) == "67.5 (off grid)",
+       "grid_name")
+    ok(angle_name(51.827)[1] == "arccos(1/phi)", "angle_name knows the recommended angle")
     ok(abs(sum(golden_cuts(343)) - 343) < 1e-9, "golden_cuts")
     pent = pentagon((0, 0), 50)
     ok(abs(dist(pent[0], pent[2]) / dist(pent[0], pent[1]) - PHI) < 1e-9, "pentagon")
@@ -461,7 +612,7 @@ def selftest():
     ok(abs(vertical_offset(34, 1 / PHI) - 34 * math.hypot(1, 1 / PHI)) < 1e-12, "vertical_offset")
     ok(angle_name(148.28)[1] == "arctan(1/phi)", "angle_name mirror")
     lo, hi = ellipse_ring_thickness(144, 89, 13)
-    ok(lo <= 13 + 1e-6 and hi >= lo, "ellipse_ring_thickness")
+    ok(abs(hi - 13) < 0.01 and 12.5 < lo < 12.7, f"ellipse_ring_thickness {lo} {hi}: t at the axes, thinner between")
     print(f"selftest: all {checks} checks passed")
 
 
@@ -474,7 +625,7 @@ def main(argv):
         selftest()
     elif cmd == "fib":
         for a in args:
-            print(grid_name(float(a)), "| nearest even token:", 2 * snap_fib(float(a) / 2))
+            print(grid_name(float(a)), "| nearest size:", nearest_size(float(a)), "| nearest chain token:", nearest_size(float(a), CHAIN))
     elif cmd == "ratio":
         name, r, err = nearest_ratio(float(args[0]), float(args[1]))
         print(f"1 : {r:.4f} -> nearest {name} ({err:+.2f}%)")
@@ -485,11 +636,16 @@ def main(argv):
         print("phi series:", ", ".join(_n(v) for v in phi_series(length, 6)))
     elif cmd == "fit-circle":
         pts = [tuple(map(float, a.split(","))) for a in args]
-        (cx, cy), r, worst = fit_circle(pts)
+        (cx, cy), r, worst, error, arc = fit_circle_info(pts)
         print(f"centre ({_n(cx)}, {_n(cy)}), r {grid_name(r)}, worst point off by {_n(worst)}")
-        print(f"nearest Fibonacci radius: {snap_fib(r)}")
+        size = nearest_size(r)
+        print(f"nearest size: {size} ({(size - r) / r * 100:+.1f}%)")
+        print(f"arc covered: {arc:.0f} degrees, radius uncertainty: "
+              + (f"+/- {_n(2 * error)}" if error is not None else "unknown with 3 points, read at least 5"))
+        if arc < 60 or (error is not None and 2 * error > 0.06 * r):
+            print("WARNING: too little of the curve to trust this radius; read points further apart")
     elif cmd == "oval":
-        rs, xs, rl, yl = four_centre_oval(float(args[0]), float(args[1]))
+        rs, xs, rl, yl = (oval_from_radius if len(args) > 2 else four_centre_oval)(*map(float, args))
         print(f"small arcs r {_n(rs)} at x = +/-{_n(xs)}; large arcs r {_n(rl)} at y = +/-{_n(yl)}")
     else:
         raise SystemExit(f"unknown command {cmd}; see --help")

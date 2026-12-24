@@ -62,7 +62,8 @@ Spec: `"grids": ["phi"]`.
 |---|---|---|
 | 31.72° | arctan(1/φ) | side slant, folds |
 | 58.28° | arctan(φ) | steep diagonal |
-| 20.91° | arctan(1/φ²) | gentle slant |
+| 20.91° / 69.09° | arctan(1/φ²) / arctan(φ²) | gentle slant / nearly upright |
+| 51.83° / 38.17° | arccos(1/φ) / arcsin(1/φ) | letter diagonals, arrow heads |
 | 36° / 72° | pentagon | stars, five-way forms |
 | 137.5° | 360°/φ² | rotational layout (petals, spiral points) |
 
@@ -104,7 +105,7 @@ Record every correction in the report to the user, because it departs from the g
 
 ## 9. Square (modular) grid
 
-Equal squares, unit `u` from Fibonacci (13, 21, 34). All edges, circle centres and tangent points
+Equal squares, unit `u` an even token (16, 26, 34, 42). All edges, circle centres and tangent points
 fall on a grid line or in the middle of a cell.
 
 Good for: UI icons, pixel or monoline logos, geometric letters, icon sets that must be uniform.
@@ -113,8 +114,9 @@ Rules:
 - the logo box is a whole number of cells (e.g. 8 × 13 cells, a Fibonacci ratio close to φ)
 - square grid and phi grid can be combined: phi sets the large proportions, squares the detail
 
-Spec: `"grids": ["square"]`, `"square_grid": {"unit": 21, "origin": [x, y]}`. The report counts
-how many shape points fall on the grid; points off the grid must be intentional.
+Spec: `"grids": ["square"]`, `"square_grid": {"unit": 34, "origin": [x, y]}`. The report counts
+how many shape points fall on the grid; points off the grid must be intentional. In this mode a
+size of whole or half units is on the grid (102 = 3 u), whether or not it is a token itself.
 
 ## 10. Guide lines and angles
 
@@ -139,15 +141,17 @@ Spec: `"construction": {"lines": [[x1, y1, x2, y2], ...]}`, `"grids": ["edges", 
   ry = rx/φ).
 - **Rotated ellipse:** rotate by the logo's main angle, not a random one.
 - **The offset of an ellipse is not an ellipse.** A ring made of ellipses (rx, ry) and
-  (rx − t, ry − t) is thinner at the ends of the long axis. When the thickness must be even, use
-  circles or a four-centre oval.
-- **Four-centre oval** (`geom.four_centre_oval(a, b)`): four circle arcs tangent to each other,
-  close to an ellipse. Because all are circles, its offset is still a four-centre oval with radii
-  r ± t, so the ring is even and each radius can be rounded to Fibonacci.
+  (rx − t, ry − t) has a wall of t at the ends of both axes and a thinner one everywhere between
+  them. When the thickness must be even, use circles or a four-centre oval.
+- **Four-centre oval:** four circle arcs tangent to each other, close to an ellipse. Because all
+  are circles, its offset is still a four-centre oval with radii r ± t, so the ring is even.
+  `geom.four_centre_oval(a, b)` gives the classic one. `geom.oval_from_radius(a, b, r)` lets you
+  choose the two half-axes and the small radius as tokens; the large radius then follows and
+  cannot be a token by choice.
 - Tangent of an ellipse at parameter t: `geom.ellipse_tangent`; line–ellipse intersection:
   `geom.ellipse_line`.
 
-Spec: `{"type": "ellipse", "center": [x, y], "rx": 55, "ry": 34, "rotate": 0}`,
+Spec: `{"type": "ellipse", "center": [x, y], "rx": 110, "ry": 68, "rotate": 0}`,
 `"construction": {"ellipses": [[x, y, rx, ry, rot], ...]}`. The report states the rx : ry ratio
 and the minimum and maximum thickness of an ellipse ring.
 
@@ -177,9 +181,10 @@ that the curve "belongs" to the canvas.
 
 1. `measure_image.py` → box, ratio, colours and `reference-grid.svg` in logo units.
 2. Read corner points and points on curves from that grid.
-3. Curves: `geom.py fit-circle` (3+ points). A small leftover error means a circle; a large one
-   means an ellipse or a free curve that has to be replaced by arcs.
-4. Round every size to a Fibonacci token, recompute positions with formulas, and note the
-   difference from the original image (e.g. "roof angle 20.55°, nearest arctan(1/φ²) = 20.91°").
+3. Curves: `geom.py fit-circle` (5+ points over at least 60° of the curve). A small leftover error
+   means a circle; a large one means an ellipse or a free curve that has to be replaced by arcs.
+4. `snap_logo.py` moves every size to a token and recomputes the positions; its report notes the
+   difference from the original image (e.g. "20.55° to 20.91°, arctan(1/φ²)").
+   `measure_image.py --compare` gives the overlap with the image afterwards.
 5. Set the image as `"reference"` in the spec so it shows under the construction sheet and the
    coloring page.

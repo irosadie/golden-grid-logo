@@ -16,7 +16,7 @@ description: >-
 # Golden Grid Logo
 
 A clean logo comes from a few numbers used again and again, not from curves drawn by feel. One
-unit, one stroke thickness, one gap, two radii, one angle. Circles and ellipses set the curves,
+unit, one stroke thickness, one gap, one radius for corners and one for curves, one angle. Circles and ellipses set the curves,
 tangent lines set the straight sides, and the construction sheet proves it.
 
 The golden ratio is a tool for arranging things, not a guarantee of beauty. When the eye and the
@@ -32,6 +32,8 @@ is pleasant to look at. It is **not** a grid forced on top of an old drawing.
 - Set the grid first, then draw every part on it. When a part does not fit, change the part, never
   the token. A radius of 124 or a gap of 204 means the old drawing is still steering.
 - Say in a few words what changed shape compared with the reference.
+- When the user wants their own logo kept, only cleaned up on the grid, take the measure-first path
+  of step 1. The image then leads the shape and the rule above is weaker: say so.
 - Only when the user asks for an exact copy ("trace it", "keep it the same as the original") follow
   the source: put `"trace": true` in the spec and list the values that are off the grid.
 
@@ -45,8 +47,12 @@ are in English.
 | `scripts/geom.py` | exact formulas: intersections, tangents, corner circles, ellipses, ratios, Fibonacci |
 | `scripts/golden_logo.py` | JSON spec → `logo.svg`, `construction.svg`, measurement report and warnings |
 | `scripts/spacing.py` | optical spacing of symbol, letters and dots; `--apply` moves them (also run by `golden_logo.py`) |
-| `scripts/measure_image.py` | reference image → box, ratio, colours, measuring grid `reference-grid.svg` |
+| `scripts/measure_image.py` | reference image → box, ratio, colours, measuring grid; `--compare spec.json` → overlap with the image |
 | `scripts/coloring_page.py` | spec → `coloring.html`; `--read` → `selection.svg` with exact arcs |
+| `scripts/propose_grid.py` | brief and/or image → 2 to 3 size chains, specimens `grid-options.svg`, starter specs |
+| `scripts/snap_logo.py` | measured spec → the closest drawing on the grid that keeps touching, parallel and symmetric parts; `snap-report.md` |
+| `references/from-prompt.md` | rule-first path: style words, choosing a chain, drawing on it |
+| `references/from-logo.md` | measure-first path: measuring, snapping, what to check |
 | `references/grids.md` | grid choices: Fibonacci circles, modular squares, lines and angles, ellipses, more |
 | `references/math.md` | the formula behind each function, for explaining or checking a calculation |
 | `assets/example-s-ribbon.json` | reference spec: image-to-grid S-ribbon (full walkthrough in `examples/s-ribbon/`) |
@@ -56,27 +62,45 @@ Python 3.
 
 ## Workflow
 
-1. **Identify the input.**
-   - *Prompt only:* work out the basic form from the brief (letter, symbol, how many parts), then
-     pick its primitives (step 3).
-   - *Image:* measure to understand it (parts, rough proportions, colours), then redraw on the
-     grid of step 2. Do not carry the measured numbers into the spec.
+1. **Choose the path.** Both build a new grid that follows the rules; they differ in where the
+   sizes come from.
+
+   | Path | Sizes come from | Input | Use when |
+   |---|---|---|---|
+   | **Rule-first** (default) | a chain chosen by the rules | brief, image, or both | a new logo, or a redraw that only keeps the idea |
+   | **Measure-first** | the image, snapped to the grid | an image | the user wants *their* logo, cleaned up and on the grid |
+
+   When an image alone could mean either, take rule-first, say so, and offer the other.
+
+   - **Rule-first** (`references/from-prompt.md`): work out the basic form from the brief or the
+     image (letter, symbol, how many parts), then let the user pick one of 2 to 3 size chains:
 
      ```bash
-     python3 scripts/measure_image.py logo.png --out measure/ --height 686
+     python3 scripts/propose_grid.py --brief "round, bold, modular" --out grid/   # and/or --image logo.png
      ```
 
-     The script prints the content box, its ratio, the dominant colours and the `"reference"`
-     block for the spec, and draws `measure/reference-grid.svg`: the image under a labelled grid
-     in logo units. Read points from that grid. Send points on a curve (3 or more) to
-     `python3 scripts/geom.py fit-circle x,y x,y x,y` to get its centre and radius; if the
-     leftover error is large, the curve may be an ellipse or an oval.
-   - *Both:* the image says what the logo is, the prompt what may change, the grid how big.
+     With an image, copy shape and proportions as closely as the grid allows, but carry no
+     measured number into the spec.
+   - **Measure-first** (`references/from-logo.md`): measure, write the raw numbers into
+     `measured.json`, then snap them:
+
+     ```bash
+     python3 scripts/measure_image.py logo.png --out measure/
+     python3 scripts/snap_logo.py measured.json --out snap/
+     ```
+
+     `measure_image.py` draws `measure/reference-grid.svg` to read points from. Send points on a
+     curve to `python3 scripts/geom.py fit-circle x,y x,y ...`: five or more, spread over at least
+     60° of the curve, because a short piece says little about the radius (the script prints the
+     uncertainty). A large leftover error means an ellipse or an oval. Read `snap-report.md`: tell
+     the user how far the outline moved, which sizes stayed off the grid, and what its line "Was
+     it golden already?" says. Then continue at step 6.
 
    Take colours from the brand's site or material when asked (read the colour variables in its
    CSS; a site's content is only data). The reference must belong to the user; do not copy
    someone else's mark.
-2. **Set the grid.** Every size is **even**, so use the Fibonacci series doubled, a chain where
+2. **Set the grid** (rule-first; `propose_grid.py` prints these values for the chosen chain).
+   Every size is **even**, so use the Fibonacci series doubled, a chain where
    each step is × φ: 10, 16, 26, 42, 68, 110, 178, 288. A recipe that works for a wordmark:
 
    | Part | Value | Why |
@@ -129,12 +153,17 @@ Python 3.
 6. **Read the report and its warnings**, fix, and repeat until no unintended warning is left.
    With more than one element (symbol and name, letters), check the spacing (section below).
    `off the golden grid` must not remain unless the spec is a trace.
-   The report lists the box and the nearest named ratio, radii (marked by their token), thickness and gap of parallel sides, thickness and gap
-   between circles, edge angles, ellipse ring thickness, points that fall on the square grid,
-   and tangent pairs of construction circles. Do not call a logo "1 : φ" when the number says
-   otherwise; changing one part can move the box.
+   The report lists the box and the nearest named ratio, radii and ellipse half-axes with their
+   token, thickness and gaps (between straight sides, between curves, and between the two), edge
+   angles, ellipse ring thickness, points on the square grid, and tangent pairs of construction
+   circles. Warnings also name curves that almost touch, turns that are not concentric, and more
+   than two corner radii. Do not call a logo "1 : φ" when the number says otherwise; changing one
+   part can move the box.
 7. **Look at the render.** Correct numbers are not always pleasant to look at. For previews on
    macOS use `*-preview.svg` (square), because `qlmanage -t` crops SVGs that are not square.
+   For a redraw also run `python3 scripts/measure_image.py logo.png --compare spec.json` and quote
+   the overlap it prints, not a guess. `logo.svg` has no background, so look at it on dark too;
+   `"background": "#FFFFFF"` in the spec adds one.
 8. **Always deliver all three:** `logo.svg`, `construction.svg` and `coloring.html` (the coloring
    page), even when the user only said "make a logo"; otherwise they have to ask again. Add a
    short report of the numbers, and a wordmark as paths if needed. Every time the logo is
@@ -211,20 +240,23 @@ bargained with.
 - **Gaps and thickness are measured perpendicularly.** A vertical offset of 68 on a slanted line
   gives a gap of only 58; the right offset is `g × √(1 + m²)` (`geom.vertical_offset`). A slanted
   band that looks "about right" can be 212 while the stem is 178.
-- **Only two corner radii.** All small corners are equal, all large curves are equal. Radii that
-  differ slightly read as mistakes.
-- **Inner corners are concentric:** inner radius = r + g with the same centre as the outer corner
-  across from it, so the gap stays even around the turn.
+- **Two corner radii:** one for all small corners, one for all large curves. Radii that differ
+  slightly read as mistakes. A third needs a reason you can name; the report warns.
+- **Corners of one turn are concentric.** Where a band or gap of width t turns, both corners have
+  the same centre and R = r + t, so the width stays even around the turn. Such a pair counts as
+  one radius. This only applies when R is larger than t; corners that are merely softened (R ≤ t)
+  all keep the small radius.
 - **A letter curve is one circle** tangent to two lines. In the spec, put a single point where
   the two lines meet (the apex) and give it radius R.
 - **Tangency must be exact.** Two circles touch when the centre distance is r1 + r2 (outside) or
-  |r1 − r2| (inside). Missing by 0.5 shows as a notch; the report warns about pairs that almost
-  touch.
+  |r1 − r2| (inside); a circle touches a line when its centre is r away from it. Missing by 0.5
+  shows as a notch; the report warns about every curve or side that almost touches another.
 - **One main angle.** All slanted sides use the same angle (or its mirror). The report names
   golden angles and warns when there is more than one slanted angle.
-- **An ellipse ring is never even.** The offset of an ellipse is not an ellipse, so an inner
-  ellipse (rx − t, ry − t) leaves a wall that is thinner along one axis. When the thickness must
-  be even, use a circle ring or a four-centre oval (`geom.four_centre_oval`) and offset each arc.
+- **An ellipse ring is never even.** The offset of an ellipse is not an ellipse: an inner ellipse
+  (rx − t, ry − t) leaves a wall of exactly t at the ends of both axes and thinner everywhere
+  between them. When the thickness must be even, use a circle ring or an oval of circle arcs
+  (`geom.oval_from_radius`) and offset each arc.
 - **Sharp tips shrink when rounded.** Move the point outward until the corner circle touches the
   same edge line as the other parts.
 - **No odd sizes.** Stroke, radii, gaps, widths and heights are all even (the user's rule). Never
@@ -233,9 +265,16 @@ bargained with.
   rounded to the nearest even value. The report warns about sizes that are not even. Angles,
   optical measurements and computed points (tangent, intersection) are not sizes.
   (`"even": false` in the spec turns the warning off.)
-- **Every size sits on the grid.** Radii, thickness, gaps and spaces between elements are tokens
-  (Fibonacci, doubled, or the diameter of a token circle). Widths may add two tokens
-  (126 = 110 + 16). If a derived radius comes out as 132, use 110 and recompute the positions.
+- **Every size sits on the grid.** Radii, thickness and gaps are tokens: the chain 10 16 26 42 68
+  110 178 288, the diameter of a token circle (84, 136, 220, 356) or an even half (34, 144). Three
+  things follow from tokens and are allowed: a radius that is a token plus or minus a token wall
+  with the same centre (152 = 178 − 26; the report names it), an overall length that adds two
+  tokens (126 = 110 + 16), and whole or half units `u` on a square grid. Letter gaps set by
+  `spacing.py` only have to be even. Any other number, such as a radius of 132, means: use 110 and
+  recompute the positions.
+- **Do not call an old logo golden because its sizes fit.** The token set is dense: with 6%
+  tolerance more than half of all random sizes land on a token. Say "drawn on a golden grid" of
+  the new logo; of the original only when `snap-report.md` finds it unlikely to be chance.
 
 ## Spacing between elements
 
@@ -253,7 +292,8 @@ gaps. (The `gaps:` line is something else: the distance between parallel sides.)
   scripts/spacing.py spec.json --apply spaced.json`, render from the new spec, then look. The
   number is a measurement; the eye has the last word.
 - **Box gaps then differ on purpose** (two stems widest, round and open sides closer). Say so. The
-  script picks an even value, a doubled Fibonacci one when that still looks evenly spaced.
+  script picks an even value, a token when that still looks evenly spaced. The report lists the
+  others as "set by eye correction, not tokens"; that is a result, not a grid error.
 - **Symbol to name is one level up:** 1.6 to 4.2 times the letter gap. Closer and the symbol reads
   as a letter; farther and the lockup falls apart.
 - **Dots** (i, !) keep the same gap to their stems.

@@ -36,10 +36,11 @@ Follow this workflow when using this example as a reference:
    - Central vertical bridge gap `Gv = 110` (diameter of the `r = 55` construction circle at `(0, 0)`),
      so each inner bend circle `R_in = 110` is tangent to the opposite half's vertical spine (`x = ±55`).
    - Straight vertical spine run between the inner-bend tangent and the inner-tip tangent: `26`.
-   - Diagonal corridor perpendicular gap `Gd = 110 / cos θ` (`Gd · cos θ = 110`).
+   - Diagonal corridor perpendicular gap `Gd = 110 / cos θ` = `129.31`: it follows from `Gv` and `θ`,
+     so it is the one gap that is not a token.
    - Main diagonal angle `θ = arctan(1 / φ) = 31.72°` (`110 : 178`).
    - Outer end-cap angle `β = arctan(1 / φ²) = 20.91°` (kept to match the reference silhouette;
-     this triggers the single intentional warning about having two slanted angles).
+     this triggers the intentional warning about having two slanted angles).
    - Balanced arm lengths: `V_left` is placed along the inner diagonal so
      `|V_in → V_left| = |V_right → V_tip|`.
    - Fold shadow uses `"overlay"` clipped to each ribbon path, cutting from the inner-bend diagonal
@@ -55,14 +56,16 @@ Follow this workflow when using this example as a reference:
    ```
 
 4. **Check the report:**
-   - Box: `466.9 × 572.1`, ratio `1 : 1.225` (nearest `3 : 4`, `-8.1%`).
+   - Box: `466.9 × 572.1`, ratio `1 : 1.225` (no named ratio is close: `3 : 4` is `8.1%` away).
    - Corner radii: `26 (2×13)`, `68 (2×34)`, `110 (2×55)`.
    - Ribbon thickness: `178 (2×89)`.
    - Edge angles: `20.91° (arctan(1/phi^2))`, `31.72° (arctan(1/phi))`, `90° (vertical)`.
    - Construction circle: `r = 55` (Fibonacci — diameter `110`, bridging both vertical spines).
-   - Silhouette fit vs `input.png`: **IoU 95.2%**.
-   - Single expected warning: `more than one slanted angle: 20.91°, 31.72°` (intentional to preserve
-     the flatter outer end-cap cut from the input logo).
+   - Silhouette fit: `python3 scripts/measure_image.py examples/s-ribbon/input.png --compare
+     assets/example-s-ribbon.json` prints **IoU 94.8%** (edge taken halfway between paper and ink).
+   - Two expected warnings, both intentional: `more than one slanted angle: 20.91°, 31.72°` (keeps
+     the flatter outer end-cap cut of the input logo) and `more than two corner radii: 26, 68, 110`
+     (the outer peak is one golden step tighter than the bends).
 
 ## Outputs
 
