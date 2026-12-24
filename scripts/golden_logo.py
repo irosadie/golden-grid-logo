@@ -307,18 +307,43 @@ def paint(shape, outline, idx, defs):
     return f"url(#g{idx})"
 
 
+def shape_svg(shape, r, i, defs):
+    """One shape as SVG, its overlay included; gradients and clips are added to defs."""
+    rule = ' fill-rule="evenodd"' if r["evenodd"] else ""
+    out = f'<path d="{r["d"]}"{rule} fill="{paint(shape, r["outline"], i, defs)}"/>'
+    over = shape.get("overlay")
+    if over:
+        clip = ' clip-rule="evenodd"' if r["evenodd"] else ""
+        defs.append(f'<clipPath id="c{i}"><path d="{r["d"]}"{clip}/></clipPath>')
+        pts = " ".join(f"{n2(x)},{n2(y)}" for x, y in over["points"])
+        out += f'<polygon points="{pts}" fill="{over["fill"]}" clip-path="url(#c{i})"/>'
+    return out
+
+
 def logo_body(shapes, rendered):
     defs, body = [], []
     for i, (shape, r) in enumerate(zip(shapes, rendered)):
-        rule = ' fill-rule="evenodd"' if r["evenodd"] else ""
-        body.append(f'<path d="{r["d"]}"{rule} fill="{paint(shape, r["outline"], i, defs)}"/>')
-        over = shape.get("overlay")
-        if over:
-            clip = ' clip-rule="evenodd"' if r["evenodd"] else ""
-            defs.append(f'<clipPath id="c{i}"><path d="{r["d"]}"{clip}/></clipPath>')
-            pts = " ".join(f"{n2(x)},{n2(y)}" for x, y in over["points"])
-            body.append(f'<polygon points="{pts}" fill="{over["fill"]}" clip-path="url(#c{i})"/>')
+        body.append(shape_svg(shape, r, i, defs))
     return f"<defs>{''.join(defs)}</defs>", "".join(body)
+
+
+def compose(spec, warnings):
+    """Everything logo.svg is cut from. golden_logo.py and animate_logo.py share it, so the
+    animation cannot rest on another drawing than the logo."""
+    shapes = spec["shapes"]
+    rendered = [render_shape(s, warnings) for s in shapes]
+    box = x0, y0, x1, y1 = bbox([p for r in rendered for p in r["outline"]])
+    clear = spec.get("clear_space", 2 * round(max(x1 - x0, y1 - y0) * 0.118))
+    defs, body = logo_body(shapes, rendered)
+    mark, wbox, full, text_report = "", None, box, []
+    if spec.get("wordmark"):
+        mark, wbox, text_report, text_warnings = wordmark(spec["wordmark"], (x0 + x1) / 2, y1)
+        warnings += text_warnings
+        if wbox:
+            full = bbox([(x0, y0), (x1, y1), wbox[:2], wbox[2:]])
+    view = (full[0] - clear, full[1] - clear, full[2] - full[0] + 2 * clear, full[3] - full[1] + 2 * clear)
+    return dict(rendered=rendered, box=box, clear=clear, defs=defs, body=body, mark=mark, wbox=wbox,
+                view=view, report=text_report)
 
 
 # ---------------------------------------------------------------- checks
@@ -915,23 +940,15 @@ def main():
     shapes = spec["shapes"]
     name = spec.get("name", "Logo")
     warnings = []
-    rendered = [render_shape(s, warnings) for s in shapes]
-    box = bbox([p for r in rendered for p in r["outline"]])
+    made = compose(spec, warnings)
+    rendered, box, clear, defs, body, mark, view, text_report = (
+        made[k] for k in ("rendered", "box", "clear", "defs", "body", "mark", "view", "report"))
     x0, y0, x1, y1 = box
     w, h = x1 - x0, y1 - y0
     size = max(w, h)
-    clear = spec.get("clear_space", 2 * round(size * 0.118))
-    defs, body = logo_body(shapes, rendered)
 
     # ---- logo
     os.makedirs(args.out, exist_ok=True)
-    mark, full, text_report = "", box, []
-    if spec.get("wordmark"):
-        mark, wbox, text_report, text_warnings = wordmark(spec["wordmark"], (x0 + x1) / 2, y1)
-        warnings += text_warnings
-        if wbox:
-            full = bbox([(x0, y0), (x1, y1), wbox[:2], wbox[2:]])
-    view = (full[0] - clear, full[1] - clear, full[2] - full[0] + 2 * clear, full[3] - full[1] + 2 * clear)
     icon_view = (x0 - clear, y0 - clear, w + 2 * clear, h + 2 * clear)
     even = spec.get("even", True)
     paper = spec.get("background")         # none: the logo has to work on any colour

@@ -12,24 +12,10 @@
   every size, logo without background). Corrected: the ellipse ring rule, golden angles, the
   weights and proportions of `propose_grid.py`, pale colours in `measure_image.py`. New:
   `measure_image.py --compare`, `geom.oval_from_radius`, and a test for chance in the snap report.
-
-## Animate the finished logo (idea, not started)
-
-After building a logo, the agent also animates it, from the same spec, so nobody has to ask for
-it separately.
-
-- Outputs: `logo-animated.svg` (plays once and rests on the finished logo), `logo-loop.svg`
-  (repeats without a jump), a dark-background version of both, and an MP4 when a browser and
-  ffmpeg are available.
-- The motion comes from the logo's own construction (its circles, bars, centres and grid tokens),
-  not from a generic fade or spin. The last frame is exactly the logo in `logo.svg`.
-- The SVGs are self-contained (no script) and show the still logo for `prefers-reduced-motion`.
-- The agent looks at rendered frames before delivering.
-
-What is needed:
-- `scripts/animate_logo.py`: spec (and a motion choice) to the animated files.
-- `references/animation.md`: how to choose the motion for a shape, timing, and what to check.
-- A step in SKILL.md, after the coloring page.
+- **Animate the finished logo** (December 2026): `scripts/animate_logo.py`, `references/animation.md` and
+  step 9 of SKILL.md. Each shape moves from its own construction; the film rests on `logo.svg`, checked
+  pixel by pixel in a browser. SVG (once and loop), dark versions, MP4.
+- **The snap report says that the grid-first rule is weaker** when the sizes come from an existing logo.
 
 ## Known limits (open)
 
@@ -45,3 +31,5 @@ What is needed:
 - Gaps between an ellipse and anything else are not measured by `golden_logo.py`.
 - Stacked layouts (symbol above name) are not covered by `spacing.py`.
 - Curves other than circle arcs and ellipses are not supported by the spec.
+- `animate_logo.py` can take a long, thin shape with branches (a wide E) for a ribbon, and does not
+  recognise shapes painted in the background colour. Set the move by hand, or use `holes`.

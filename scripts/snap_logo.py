@@ -1071,6 +1071,8 @@ def report(result, tolerance):
     lines = ["# Snap report", "",
              f"- Scale applied to the measurement: {result['scale']:.4f}. Everything below is after that scale.",
              f"- The outline moved at most {off:.1f} units ({off / extent * 100:.1f}% of the logo), near ({spot[0]:.0f}, {spot[1]:.0f})."]
+    lines.append("- The sizes come from the original drawing, so the grid-first rule is weaker here: the grid "
+                 "corrected this logo, it did not decide its shape.")
     if worst and abs(pct(worst[3], worst[2])) >= 0.05:
         lines.append(f"- Largest size change: {worst[0]} {worst[1]}, {worst[2]:g} to {worst[3]:g} ({pct(worst[3], worst[2]):+.1f}%).")
     lines.append("- Off the grid: " + (", ".join(gl.n2(v) for v in result["off"]) if result["off"] else "none") + ".")
@@ -1197,6 +1199,7 @@ def selftest():
     ok(s["construction"]["circles"][0][:2] == s["shapes"][0]["center"] and s["construction"]["circles"][0][2] == s["shapes"][0]["r"], s)
     ok(s["levels"]["baseline"] == s["shapes"][2]["points"][1][1] == s["construction"]["lines"][0][1], s)
     ok("| radius |" in report(r, 8), "report")
+    ok("grid-first rule is weaker" in report(r, 8), "the report says which rule gave way")
     # a slanted bar with full round ends keeps square ends; a snapped logo is not snapped again
     a = math.radians(51.83)
     u, n = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))

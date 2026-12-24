@@ -3,11 +3,13 @@
 A Claude skill that builds logos from a golden ratio grid. Circles, square grids, guide lines
 and ellipses are computed from one set of tokens, so every size follows the same proportions.
 
-Every run delivers three files from the same spec:
+Every run delivers these files from the same spec:
 
 - `logo.svg`: the logo as exact vector paths (arcs, not sampled curves).
 - `construction.svg`: a construction sheet with every circle, line and measurement the logo was built from.
 - `coloring.html`: an interactive coloring page, the logo split into closed areas.
+- `logo-animated.svg` and `logo-loop.svg`, light and dark: the logo built from its own circles and bars,
+  resting on exactly `logo.svg`. Also as MP4 when Chrome and ffmpeg are installed.
 
 ## Keywords
 
@@ -59,6 +61,19 @@ python3 scripts/coloring_page.py assets/example-s-ribbon.json --out examples/s-r
 python3 examples/s-ribbon/render_spec_sheet.py
 ```
 
+### Animation
+
+![S-Ribbon animation](examples/s-ribbon/logo-loop.svg)
+
+Both ribbons pour in from their outer tips at the same moment, because one is the other turned by half.
+
+```bash
+python3 scripts/animate_logo.py assets/example-s-ribbon.json --out examples/s-ribbon/
+```
+
+Moves are chosen per shape (bars drop or stretch, rings grow from the point where they touch, arcs sweep along
+their circle) and can be set by hand: [`references/animation.md`](references/animation.md).
+
 ## Two ways to build the grid
 
 | Path | What you give | What happens |
@@ -96,7 +111,8 @@ chance: within 6%, more than half of all random sizes land on a token.
 | `scripts/measure_image.py` | Reference image → box, ratio, colours, measuring grid; `--compare` → overlap with a spec |
 | `scripts/propose_grid.py` | Brief and/or image → size chains to choose from |
 | `scripts/snap_logo.py` | Measured spec → closest drawing on the grid, with a difference report |
-| `references/` | Grid choices and the math behind each function |
+| `scripts/animate_logo.py` | Spec → animated logo (SVG, MP4), light and dark |
+| `references/` | Grid choices, the math behind each function, and the motion guide |
 | `assets/` | `example-s-ribbon.json` and `coloring-template.html` |
 | `examples/s-ribbon/` | Reference showcase: input PNG, prompt & AI notes, SVGs, PNGs, and `coloring.html` |
 
@@ -108,6 +124,7 @@ python3 scripts/golden_logo.py selftest
 python3 scripts/propose_grid.py selftest
 python3 scripts/snap_logo.py selftest
 python3 scripts/measure_image.py selftest      # needs Pillow
+python3 scripts/animate_logo.py selftest       # --browser also compares pictures (Chrome, Pillow)
 ```
 
 ## Status

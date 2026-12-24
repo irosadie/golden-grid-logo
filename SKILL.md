@@ -3,10 +3,11 @@ name: golden-grid-logo
 description: >-
   Build or clean up a golden ratio logo with computed geometric construction: circles, square grids, guide
   lines, ellipses and golden-ratio rules. Input can be a prompt, a logo image, or both. Always
-  delivers the logo SVG, a construction sheet with measurements, and an HTML coloring page. Use
+  delivers the logo SVG, a construction sheet with measurements, an HTML coloring page, and an
+  animated version. Use
   it whenever the user asks for a golden ratio logo, golden grid logo, logo grid, circle grid logo, geometric logo
   construction, a logo grid or guide lines, a logo made of circles or ellipses, redrawing a logo
-  image on a golden grid, checking whether a logo is proportional, filling or coloring areas of
+  image on a golden grid, checking whether a logo is proportional, animating a logo, filling or coloring areas of
   a logo grid ("fill this one", "like a coloring app", "html output"), spacing between letters or
   elements (kerning, icon-to-text distance), or says a logo looks off ("not the same size", "the
   gaps differ", "the letters are uneven", "the rounding is messy"), even if golden ratio is never
@@ -51,14 +52,16 @@ are in English.
 | `scripts/coloring_page.py` | spec → `coloring.html`; `--read` → `selection.svg` with exact arcs |
 | `scripts/propose_grid.py` | brief and/or image → 2 to 3 size chains, specimens `grid-options.svg`, starter specs |
 | `scripts/snap_logo.py` | measured spec → the closest drawing on the grid that keeps touching, parallel and symmetric parts; `snap-report.md` |
+| `scripts/animate_logo.py` | spec → animated logo from its own construction: plays once, loops, dark versions, MP4 |
 | `references/from-prompt.md` | rule-first path: style words, choosing a chain, drawing on it |
 | `references/from-logo.md` | measure-first path: measuring, snapping, what to check |
 | `references/grids.md` | grid choices: Fibonacci circles, modular squares, lines and angles, ellipses, more |
+| `references/animation.md` | the moves, choosing another one, dark colours, what to check |
 | `references/math.md` | the formula behind each function, for explaining or checking a calculation |
 | `assets/example-s-ribbon.json` | reference spec: image-to-grid S-ribbon (full walkthrough in `examples/s-ribbon/`) |
 
 Run the scripts from this skill's folder. `measure_image.py` needs Pillow; the others need only
-Python 3.
+Python 3. The MP4 and the frames to check also need Chrome (or Edge, Chromium) and ffmpeg.
 
 ## Workflow
 
@@ -170,6 +173,16 @@ Python 3.
    revised, rebuild all three from the same spec so none goes stale. If the final logo was edited
    by hand (for example an arc that the spec cannot express), say that the coloring page still
    follows the spec.
+9. **Animate it**, without waiting to be asked, once the logo itself is right (`references/animation.md`):
+
+   ```bash
+   python3 scripts/animate_logo.py spec.json --out out/     # add --no-video while still choosing
+   ```
+
+   Look at `motion-frames.png` before delivering. Deliver `logo-animated.svg`, `logo-loop.svg`, their `-dark`
+   versions and the MP4s, and say which move each part got. When the script changed a colour for
+   the dark background, tell the user. Skip this step only when the user wants no animation or
+   just a check of an existing logo.
 
 ## Coloring page (HTML output)
 
