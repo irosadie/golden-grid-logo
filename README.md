@@ -11,6 +11,12 @@ Every run delivers these files from the same spec:
 - `logo-animated.svg` and `logo-loop.svg`, light and dark: the logo built from its own circles and bars,
   resting on exactly `logo.svg`. Also as MP4 when Chrome and ffmpeg are installed.
 
+## Install
+
+```bash
+npx skills add irosadie/golden-grid-logo
+```
+
 ## Keywords
 
 golden ratio logo · golden grid · logo grid · geometric logo construction · Fibonacci logo ·
