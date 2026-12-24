@@ -50,7 +50,7 @@ import spacing  # noqa: E402
 
 FPS = 60
 BEATS = (0.42, 0.26, 0.16, 0.10, 0.06)      # seconds between parts, the token chain in hundredths
-FALL, SQUASH = 0.42, 0.10
+FALL, SQUASH = 0.46, 0.12
 SETTLE = 0.40                               # the last part of a move: what is left of the spring fades out
 DARK, PALE = "#0F172A", "#F8FAFC"
 MOVES = ("drop", "stretch", "grow", "open", "sweep", "pour", "bloom")
@@ -75,10 +75,16 @@ def smooth(x):
     return x * x * (3 - 2 * x)
 
 
-def back_in(x):
-    """0 to 1 with a small wind-up."""
+def smoother(x):
+    """Like smooth, with no kick at either end."""
     x = clamp(x)
-    return x * x * (2.4 * x - 1.4)
+    return x * x * x * (x * (6 * x - 15) + 10)
+
+
+def leave(x):
+    """1 to 0: swells a little, then shrinks and arrives at nothing without a snap."""
+    x = clamp(x)
+    return (1 - smoother(x)) * (1 + 0.16 * math.sin(math.pi * smooth(x)))
 
 
 def mix(a, b, k):
@@ -176,6 +182,42 @@ def bar_at(shape, bar, lift, su, sv, lean):
     return dict(shape, points=pts, radii=fit_radii(pts, radii))
 
 
+def bar_path(shape, bar, lift, su, sv, lean):
+    """The moving bar as a path. While it is a ball its corners are elliptical, so it flattens and
+    stretches like a ball; they turn into the bar's own corners as it gets longer."""
+    u, v, foot = bar["axis"], geom.perp(bar["axis"]), bar["foot"]
+    ends = [geom.dot(geom.sub(p, foot), u) for p in shape["points"]]
+    if any(0.01 * bar["length"] < e < 0.99 * bar["length"] for e in ends):      # slanted ends
+        return motion_path(bar_at(shape, bar, lift, su, sv, lean))
+    h, w = bar["length"] * su, bar["width"] * sv
+    own = as_list(shape)
+    ball = 1 - smooth((h / w - 1) / 1.4)
+    turn = math.degrees(math.atan2(v[1], v[0])) + lean
+    at = lambda along, across: geom.rotate(geom.add(foot, geom.add(geom.mul(u, along + lift), geom.mul(v, across))), lean, foot)
+    corners = []
+    for p, r in zip(shape["points"], own):
+        d = geom.sub(p, foot)
+        top, side = geom.dot(d, u) > bar["length"] / 2, 1 if geom.dot(d, v) > 0 else -1
+        r = min(w, h) / 2 if r >= 0.49 * bar["width"] else min(r, w / 2, h / 2)
+        corners.append((top, side, mix(r, w / 2, ball), mix(r, h / 2, ball)))
+    order = [next(c for c in corners if c[:2] == k) for k in ((False, -1), (True, -1), (True, 1), (False, 1))]
+    sweep = 1 if geom.cross(u, v) > 0 else 0
+    out = []
+    for k, (top, side, rx, ry) in enumerate(order):
+        end, inward = (h, h - ry) if top else (0.0, ry)
+        flat, upright = at(end, side * (w / 2 - rx)), at(inward, side * w / 2)
+        first, last = (flat, upright) if k in (0, 2) else (upright, flat)
+        out.append(f"{'L' if k else 'M'}{first[0]:.4f} {first[1]:.4f}"
+                   f"A{rx:.4f} {ry:.4f} {turn:.4f} 0 {sweep} {last[0]:.4f} {last[1]:.4f}")
+    return "".join(out) + "Z"
+
+
+def motion_path(shape):
+    """A frame as a path of short arcs. A half circle must not be written as one arc here: its centre
+    follows from the end points, and rounding them by 0.1 would push it several units aside."""
+    return gl.render_shape(shape, [], fine=True)["d"]
+
+
 def arc_at(shape, p, backwards):
     """The first p of an arc, measured along its middle line, stem first."""
     if p == 1.0:
@@ -236,11 +278,11 @@ class Part:
 
     @property
     def length(self):
-        return {"drop": 1.94, "bloom": 1.52, "pour": 1.10}.get(self.move, 1.42)
+        return {"drop": 2.10, "bloom": 1.52, "pour": 1.20}.get(self.move, 1.52)
 
     @property
     def exit(self):
-        return 0.68 if self.move in ("drop", "bloom", "pour") else 0.52
+        return {"drop": 0.94, "bloom": 0.76, "pour": 0.84}.get(self.move, 0.68)
 
     # channels are (size, second size, lift); at rest (1, 1, 0)
     def enter(self, u):
@@ -254,36 +296,36 @@ class Part:
                 k = math.sin((u - FALL) / SQUASH * math.pi / 2)
                 return ball * mix(1.2, 0.62, k), mix(1 / 1.2, 1.32, k), 0.0
             u -= FALL + SQUASH
-            return mix(ball * 0.62, 1, spring(u, 1.9, 0.50)), mix(1.32, 1, spring(u, 2.5, 0.42)), 0.0
+            return mix(ball * 0.62, 1, spring(u, 1.55, 0.58)), mix(1.32, 1, spring(u, 1.9, 0.52)), 0.0
         if self.move == "stretch":
             ball = self.bar["width"] / self.bar["length"]
-            if u < 0.16:
-                k = smooth(u / 0.16)
-                return ball * k, 1.16 * k, 0.0
-            return mix(ball, 1, spring(u - 0.16, 1.9, 0.50)), mix(1.16, 1, spring(u - 0.16, 2.5, 0.42)), 0.0
+            k = smooth(u / 0.26)                    # the ball is still growing when it starts to stretch
+            return k * mix(ball, 1, spring(u - 0.10, 1.55, 0.58)), k * mix(1.16, 1, spring(u - 0.10, 1.9, 0.52)), 0.0
         if self.move == "grow":
-            return spring(u, 1.7, 0.52), spring(u - 0.26, 2.0, 0.46), 0.0
+            return spring(u, 1.45, 0.58), spring(u - 0.26, 1.6, 0.54), 0.0
         if self.move == "open":
-            return spring(u, 2.2, 0.60), spring(u - 0.16, 1.6, 0.46), 0.0
+            return spring(u, 1.9, 0.66), spring(u - 0.16, 1.45, 0.54), 0.0
         return spring(u, 1.25, 0.80), 1.0, 0.0           # sweep
 
     def go(self, v):
         """The way out, v from 0 to 1."""
         if self.move in ("drop", "stretch"):
             ball = self.bar["width"] / self.bar["length"]
-            if self.move == "drop":
-                k, w = smooth(v / 0.38), clamp((v - 0.38) / 0.62)
-                if w == 0:
+            if self.move == "drop":                 # crouches, then jumps out with one steady push
+                if v < 0.5:
+                    k = smoother(v / 0.5)
                     return mix(1, ball * 0.62, k), mix(1, 1.32, k), 0.0
-                s = mix(0.62, 1.2, smooth(w / 0.12)) if w < 0.12 else mix(1.2, 1, (w - 0.12) / 0.88)
-                return ball * s, (1 / s if s > 1 else mix(1.32, 1, smooth((s - 0.62) / 0.38))), self.drop * (1 - (1 - w) ** 2)
+                w = (v - 0.5) / 0.5
+                k = smooth(w / 0.42)
+                s = mix(0.62, 1.18, k)
+                return ball * s, mix(1.32, 1 / 1.18, k), self.drop * 1.12 * (w * w * (1.7 - 0.7 * w))
             k, w = smooth(v / 0.62), 1 - smooth((v - 0.62) / 0.38)
             return mix(1, ball, k) * w, mix(1, 1.16, k) * w, 0.0
         if self.move == "grow":
-            return 1 - back_in((v - 0.2) / 0.8), 1 - back_in(v / 0.62), 0.0
+            return leave(v / 0.98), 1 - smoother(v / 0.66), 0.0
         if self.move == "open":
-            return 1 - smooth((v - 0.5) / 0.5), 1 - back_in(v / 0.7), 0.0
-        return 1 - smooth(v), 1.0, 0.0
+            return 1 - smooth((v - 0.45) / 0.55), leave(v / 0.86), 0.0
+        return 1 - smoother(v), 1.0, 0.0
 
     def phase(self, t):
         """('in', seconds) | ('rest', 0) | ('out', 0..1) | None"""
@@ -293,12 +335,23 @@ class Part:
             return "out", (t - self.leave) / self.exit
         return ("in", t - self.start) if t < self.start + self.length else ("rest", 0.0)
 
+    def path(self, t, faults):
+        """The frame at time t as path data, or None when the part is not there."""
+        s = self.state(t)
+        if s is None:
+            return None
+        gl.render_shape(s, faults, self.id)                 # says so when a radius does not fit
+        return self.outline if isinstance(self.outline, str) else motion_path(s)
+
     def state(self, t):
+        self.outline = None
         now = self.phase(t)
         if not now:
             return None
         lean = self.leaning(t)
         if now[0] == "rest" and not lean:
+            if self.move in ("drop", "stretch"):
+                self.outline = bar_path(self.shape, self.bar, 0.0, 1.0, 1.0, 0.0)
             return self.shape
         c = (1.0, 1.0, 0.0)
         if now[0] == "out":
@@ -309,7 +362,9 @@ class Part:
             c = tuple(mix(a, b, k) for a, b in zip(c, (1.0, 1.0, 0.0)))
         a, b, lift = c
         if self.move in ("drop", "stretch"):
-            return bar_at(self.shape, self.bar, lift, max(a, 0.002), max(b, 0.002), lean)
+            pose = (self.shape, self.bar, lift, max(a, 0.002), max(b, 0.002), lean)
+            self.outline = bar_path(*pose)
+            return bar_at(*pose)
         if self.move == "sweep":
             return self.along(max(a, 0.0))
         a = max(a, 0.002)
@@ -612,7 +667,7 @@ def direct(spec, made, warnings, style=None):
         end = max(end, text_start + letter_beat * len(glyphs) + 1.0)
     hold = conf.get("hold", 1.1)
     out = end + hold
-    back = min(0.34, 0.68 / max(1, n - 1))
+    back = min(0.42, 0.84 / max(1, n - 1))
     for k, slot in enumerate(reversed(slots)):
         for p in slot:
             p.leave = out + k * back
@@ -698,8 +753,8 @@ class Clock:
         self.n = round(seconds * FPS)
         self.dur, self.loop = self.n / FPS, loop
         self.times = [i / FPS for i in range(self.n + 1)]
-        self.places = 1 if size >= 200 else 2 if size >= 20 else 3
-        self.tol = max(size * 0.0003, 0.6 * 10 ** -self.places)
+        self.places = 2 if size >= 200 else 3 if size >= 20 else 4
+        self.tol = size * 0.0001
 
     def fmt(self, v):
         s = f"{v:.{self.places}f}"
@@ -768,8 +823,7 @@ def build(spec, made, plan, loop, background=None):
         if p.i not in drawn:
             out = []
             for t in times:
-                s = p.state(at(t))
-                out.append(gl.render_shape(s, silent, p.id)["d"] if s else None)
+                out.append(p.path(at(t), silent))
             drawn[p.i] = out
         return drawn[p.i]
 
@@ -824,7 +878,6 @@ def build(spec, made, plan, loop, background=None):
 
     if plan["glyphs"]:                      # a name set in a font rises from behind its baseline
         x0, y0, x1, y1 = made["wbox"]
-        start, beat = plan["text"]
         deep = y1 - y0
         defs.append(f'<clipPath id="mt"><rect x="{gl.n2(x0 - deep)}" y="{gl.n2(y0)}" width="{gl.n2(x1 - x0 + 2 * deep)}" '
                     f'height="{gl.n2(deep)}"/></clipPath>')
@@ -832,11 +885,7 @@ def build(spec, made, plan, loop, background=None):
         for k, g in enumerate(plan["glyphs"]):
             rows = []
             for t in map(at, times):
-                u = t - start - k * beat
-                y = deep * (1 - spring(u, 1.3, 0.82)) * (1 - smooth((u - 0.6) / 0.4))
-                if loop and t > plan["out"]:
-                    y = deep * smooth((t - plan["out"] - k * beat * 0.4) / 0.42)
-                rows.append([0.0, y])
+                rows.append([0.0, deep * sunk(plan, k, t)])
             letters.append(f'<g>{g}' + clock.ramp(rows, lambda _, v: f"0 {clock.fmt(v[1])}",
                                                   'animateTransform attributeName="transform" type="translate"') + "</g>")
         body.append(f'<g clip-path="url(#mt)"><g fill="{spec["wordmark"].get("fill", gl.INK)}">{"".join(letters)}</g></g>')
@@ -854,6 +903,37 @@ def build(spec, made, plan, loop, background=None):
         f'<use href="#mr">{clock.switch("display", ["none" if s else "inline" for s in still])}</use></g>\n'
         '<use class="mr" href="#mr"/>')
     return gl.svg(made["view"], inner, spec.get("name", "Logo"), even=spec.get("even", True), background=background)
+
+
+def sunk(plan, k, t):
+    """How far letter k of the name is still below its place, 1 to 0."""
+    start, beat = plan["text"]
+    if t > plan["out"]:
+        return smoother((t - plan["out"] - k * beat * 0.4) / 0.52)
+    u = t - start - k * beat
+    return (1 - spring(u, 1.3, 0.82)) * (1 - smooth((u - 0.6) / 0.4))
+
+
+def rush(plan, made, t, step):
+    """The longest way anything travels from t to t + step, in logo units."""
+    far = 0.0
+    for p in plan["parts"]:
+        if p.pair or not p.move:
+            continue
+        if p.move == "bloom":
+            far = max([far] + [abs(p.dot(j, t + step) - p.dot(j, t)) for j in range(len(p.dots))])
+        elif p.move == "pour":
+            line = p.spine[0]
+            far = max(far, abs(p.flow(t + step) - p.flow(t)) * sum(math.dist(a, b) for a, b in zip(line, line[1:])))
+        else:
+            a, b = p.state(t), p.state(t + step)
+            if a and b and a is not b:
+                boxes = [gl.bbox(gl.render_shape(s, [])["outline"]) for s in (a, b)]
+                far = max([far] + [abs(x - y) for x, y in zip(*boxes)])
+    if plan["glyphs"]:
+        deep = made["wbox"][3] - made["wbox"][1]
+        far = max([far] + [deep * abs(sunk(plan, k, t + step) - sunk(plan, k, t)) for k in range(len(plan["glyphs"]))])
+    return far
 
 
 def guide_lines(spec, made, plan, clock, at):
@@ -969,17 +1049,19 @@ def find_browser():
 
 def shoot(browser, cells, columns, cell, png, still=False):
     """One picture of many frames. cells: (svg text, seconds or None for the reduced-motion view, background).
-    Each cell holds the real animated file, stopped at its time."""
+    Each cell holds the real animated file, stopped at its time. A list of times gives their average,
+    like a shutter that stays open."""
     texts = list(dict.fromkeys(c[0] for c in cells))
-    data = json.dumps([[texts.index(s), t, bg] for s, t, bg in cells])
+    data = json.dumps([[texts.index(s), t if isinstance(t, list) else [t], bg] for s, t, bg in cells])
     rows = math.ceil(len(cells) / columns)
     page = f"""<!DOCTYPE html><meta charset="utf-8"><style>html,body{{margin:0;background:#fff}}
 #g{{display:grid;grid-template-columns:repeat({columns},{cell}px);grid-auto-rows:{cell}px}}</style><div id="g"></div><script>
 const T={json.dumps(texts).replace("</", "<" + chr(92) + "/")},C={data};
-for(const [i,t,b] of C){{const h=document.createElement('div');h.style.background=b;g.append(h);
+for(const [i,q,b] of C){{const c=document.createElement('div');c.style.position='relative';g.append(c);q.forEach((t,n)=>{{
+const h=document.createElement('div');h.style.cssText=`position:absolute;inset:0;background:${{b}};opacity:${{1/(n+1)}}`;c.append(h);
 const r=h.attachShadow({{mode:'open'}});r.innerHTML=T[i];const s=r.querySelector('svg');
 s.setAttribute('width',{cell});s.setAttribute('height',{cell});s.style.display='block';
-if(t!==null){{s.pauseAnimations();s.setCurrentTime(t)}}}}</script>"""
+if(t!==null){{s.pauseAnimations();s.setCurrentTime(t)}}}})}}</script>"""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         path = os.path.join(tmp, "page.html")
         with open(path, "w", encoding="utf-8") as fh:
@@ -994,14 +1076,24 @@ if(t!==null){{s.pauseAnimations();s.setCurrentTime(t)}}}}</script>"""
         raise RuntimeError("the browser wrote no picture")
 
 
-def film(browser, ffmpeg, text, seconds, background, out, size, workers=4):
-    """The loop as an MP4, photographed from the SVG frame by frame."""
-    count, per = round(seconds * FPS), max(1, 12000 // size)
+def shutter(plan, made, frame, size):
+    """The moments one film frame is exposed to: half a frame long, and only where something is fast.
+    Without it quick parts flicker from place to place; at rest one moment keeps the logo sharp."""
+    t, wide = frame / FPS, 0.5 / FPS
+    pixels = rush(plan, made, max(0.0, t - wide / 2), wide) * size / max(made["view"][2:])
+    n = max(1, min(12, math.ceil(pixels / 2)))
+    return [round(max(0.0, t + ((k + 0.5) / n - 0.5) * wide), 5) for k in range(n)]
+
+
+def film(browser, ffmpeg, text, plan, made, background, out, size, workers=4):
+    """The loop as an MP4, photographed from the SVG frame by frame, with motion blur."""
+    count, per = round(plan["loop"] * FPS), max(1, 12000 // size)
+    exposed = [shutter(plan, made, f, size) for f in range(count)]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         jobs = [range(a, min(a + per, count)) for a in range(0, count, per)]
 
         def job(k):
-            cells = [(text, f / FPS, background) for f in jobs[k]]
+            cells = [(text, exposed[f], background) for f in jobs[k]]
             cells += [cells[-1]] * (per - len(cells))
             shoot(browser, cells, 1, size, os.path.join(tmp, f"s{k:04d}.png"))
         with ThreadPoolExecutor(workers) as pool:
@@ -1101,7 +1193,7 @@ def main():
         print("WARNING: ffmpeg not found: no MP4")
         return
     for name, bg in (("logo-loop", done["backgrounds"][0]), ("logo-loop-dark", done["backgrounds"][1])):
-        film(browser, ffmpeg, done["files"][name + ".svg"], done["plan"]["loop"], bg,
+        film(browser, ffmpeg, done["files"][name + ".svg"], done["plan"], done["made"], bg,
              os.path.join(args.out, name + ".mp4"), args.size)
         print(f"{name}.mp4: {args.size} x {args.size}, {FPS} fps")
 
@@ -1139,6 +1231,44 @@ def examples():
         "star": dict(shapes=[dict(id="star", points=star, radii=16, fill="#F59E0B")], motion=dict(guides=True, hold=0.5)),
         "tiny": dict(shapes=[bar("a", 0, 0, 6.8, 28.8, 1), ring("o", 17.8, 17.8, 11, 4.2)], even=False),
     }
+
+
+def trace_path(d, step=8):
+    """Points on path data, with every arc worked out from its end points the way a browser does it."""
+    pts, here = [], None
+    toks = re.findall(r"[A-Za-z]|-?\d*\.?\d+", d)
+    i, cmd = 0, ""
+    while i < len(toks):
+        if toks[i].isalpha():
+            cmd = toks[i]
+            i += 1
+            if cmd == "Z":
+                continue
+        if cmd in "ML":
+            here = (float(toks[i]), float(toks[i + 1]))
+            pts.append(here)
+            i += 2
+            continue
+        rx, ry, rot, large, sweep, x, y = map(float, toks[i:i + 7])
+        i += 7
+        end, a = (x, y), math.radians(rot)
+        if rx < 1e-9 or ry < 1e-9 or math.dist(here, end) < 1e-9:
+            here = end
+            pts += [here] * step
+            continue
+        dx, dy = (here[0] - x) / 2, (here[1] - y) / 2
+        px, py = math.cos(a) * dx + math.sin(a) * dy, -math.sin(a) * dx + math.cos(a) * dy
+        grow = (px / rx) ** 2 + (py / ry) ** 2
+        if grow > 1:
+            rx, ry, grow = rx * math.sqrt(grow), ry * math.sqrt(grow), 1.0
+        k = math.sqrt(max(0.0, (1 - grow) / grow)) * (-1 if large == sweep else 1)
+        qx, qy = k * rx * py / ry, -k * ry * px / rx
+        c = (math.cos(a) * qx - math.sin(a) * qy + (here[0] + x) / 2, math.sin(a) * qx + math.cos(a) * qy + (here[1] + y) / 2)
+        t0, t1 = math.atan2((py - qy) / ry, (px - qx) / rx), math.atan2((-py - qy) / ry, (-px - qx) / rx)
+        turn = (t1 - t0) % (2 * math.pi) if sweep else -((t0 - t1) % (2 * math.pi))
+        pts += [geom.ellipse_point(c, rx, ry, rot, t0 + turn * j / step) for j in range(1, step + 1)]
+        here = end
+    return pts
 
 
 def selftest(browser=False):
@@ -1200,21 +1330,47 @@ def selftest(browser=False):
                 ok(all(off_line(q, line)[0] <= brush for q in samples(p, 60)[0]), f"{name} {p.id}: not filled")
                 ok(all(math.dist(q, e) >= brush for q in p.r["outline"] for e in (line[0], line[-1])), f"{name} {p.id}: pops in")
 
-        # the thinned keys still draw what the geometry says
+        # what the file draws between two keys is the shape the geometry means, not only near its numbers:
+        # an arc can be right in every digit and still bulge
         clock = Clock(plan["loop"], True, plan["size"])
         for p in plan["parts"]:
             if p.pair or p.move in ("bloom", "pour"):
                 continue
-            rows = [split_path(gl.render_shape(s, [])["d"]) for s in map(p.state, clock.times) if s]
-            for a in range(0, len(rows) - 12, 12):
-                kinds, part = {r[0] for r in rows[a:a + 12]}, [r[1] for r in rows[a:a + 12]]
-                if len(kinds) > 1:
+            text = clock.path([p.path(t, []) for t in clock.times], "")
+            tag = re.search(r'attributeName="d"[^>]*keyTimes="([^"]*)" values="([^"]*)"', text)
+            keys, values = [float(v) * clock.dur for v in tag[1].split(";")], [split_path(v) for v in tag[2].split(";")]
+            for f in range(0, clock.n, 3):
+                t = clock.times[f]
+                want = p.path(t, [])
+                if want is None:
                     continue
-                keep = thin(list(range(12)), part, clock.tol)
-                for i in range(12):
-                    lo, hi = max(k for k in keep if k <= i), min(k for k in keep if k >= i)
-                    f = (i - lo) / (hi - lo) if hi > lo else 0
-                    ok(all(abs(mix(x, y, f) - z) <= clock.tol + 1e-9 for x, y, z in zip(part[lo], part[hi], part[i])), f"{name} {p.id} keys")
+                j = max(k for k, v in enumerate(keys) if v <= t + 1e-4)
+                n = min(j + 1, len(keys) - 1)
+                k = clamp((t - keys[j]) / (keys[n] - keys[j])) if n > j and values[j][0] == values[n][0] else 0
+                got = join_path(values[j][0], [mix(x, y, k) for x, y in zip(values[j][1], values[n][1])], lambda v: f"{v:.6f}")
+                got, want = trace_path(got), trace_path(want)
+                ok(len(got) == len(want) and max(map(math.dist, got, want)) < plan["size"] * 0.001,
+                   f"{name} {p.id} at {t:.2f} s: drawn {max(map(math.dist, got, want)):.2f} units off")
+                s_ = p.state(t)
+                if p.kind == "circle":
+                    c, rr = s_["center"], [s_["r"]] + [h["r"] for h in s_.get("holes", [])]
+                    ok(all(min(abs(math.dist(q, c) - r) for r in rr) < plan["size"] * 0.0006 for q in got), f"{name} {p.id}: not round")
+
+        # nothing jumps: the speed changes little from frame to frame, except when the ball lands
+        for p in plan["parts"]:
+            if p.pair or p.move in ("bloom", "pour"):
+                continue
+            boxes = [s_ and gl.bbox(gl.render_shape(s_, [])["outline"]) for s_ in map(p.state, clock.times)]
+            for f in range(2, len(boxes)):
+                x, y, z = boxes[f - 2:f + 1]
+                if x and y and z and not (p.move == "drop" and abs(clock.times[f] - p.start - FALL) < 0.05):
+                    kick = max(abs(a - 2 * b + c) for a, b, c in zip(x, y, z))
+                    ok(kick < plan["size"] * 0.025, f"{name} {p.id} at {clock.times[f]:.2f} s: jerks by {kick:.1f}")
+            there = [f for f, v in enumerate(boxes) if v]
+            for f in (there[0], there[-1]):                 # comes from nothing, or from outside the picture, and goes there
+                v, view = boxes[f], d["made"]["view"]
+                ok(max(v[2] - v[0], v[3] - v[1]) < 0.03 * plan["size"] or v[3] < view[1] + 0.05 * plan["size"],
+                   f"{name} {p.id}: pops at {clock.times[f]:.2f} s, {v}")
 
     b, ribbon = made["b"]["plan"], made["ribbon"]["plan"]
     stem, ring, lens = b["parts"]
@@ -1224,7 +1380,7 @@ def selftest(browser=False):
         ok(abs(s["center"][1] + s["r"] - 466) < 1e-6 and abs(s["center"][0] - s["r"] - 68) < 1e-6, f"ring leaves its seat {s}")
         ok(s["holes"][0]["r"] < 0.9 * s["r"], f"the hole breaks the ring {s}")
         s = stem.state(k / 30)
-        low = max(q[1] for q in gl.render_shape(s, [])["outline"])
+        low = max(q[1] for q in trace_path(stem.path(k / 30, [])))
         ok(low <= 466 + 1.6 or stem.leaning(k / 30), f"the stem sinks into the ground: {low}")
     ok(gl.bbox(gl.render_shape(stem.state(0.0), [])["outline"])[3] <= made["b"]["made"]["view"][1] + 10, "the ball starts out of sight")
     one, two = ribbon["parts"]

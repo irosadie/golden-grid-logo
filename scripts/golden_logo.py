@@ -69,8 +69,22 @@ def n2(v):
 
 
 # ---------------------------------------------------------------- shapes
-def round_polygon(shape, warnings):
+def n4(v):
+    return f"{v:.4f}"
+
+
+def short_arcs(c, rx, ry, rot, a0, a1, pieces=4):
+    """Path data for an elliptical arc in short pieces, from the angle a0 to a1 (radians)."""
+    out = ""
+    for k in range(1, pieces + 1):
+        p = geom.ellipse_point(c, rx, ry, rot, a0 + (a1 - a0) * k / pieces)
+        out += f"A{n4(rx)} {n4(ry)} {n4(rot)} 0 {1 if a1 > a0 else 0} {n4(p[0])} {n4(p[1])}"
+    return out
+
+
+def round_polygon(shape, warnings, fine=False):
     """Return (path data, corner circles, straight edges, outline polyline)."""
+    n2 = n4 if fine else globals()["n2"]
     pts = [tuple(p) for p in shape["points"]]
     radii = shape.get("radii", 0)
     n = len(pts)
@@ -130,7 +144,7 @@ def round_polygon(shape, warnings):
     return d + "Z", [c for c in corners if c["r"]], edges, outline
 
 
-def arc_band(shape, warnings):
+def arc_band(shape, warnings, fine=False):
     """A ring segment with exact arcs, for hooks and open curves: {"type": "arc", "center", "r" (outer),
     "inner", "from", "to" (degrees, clockwise on screen from the +x axis), "lead" (straight stem before
     the start, 0 for none), "radii" (one corner radius)}."""
@@ -150,17 +164,17 @@ def arc_band(shape, warnings):
         return at(rad, angle + sign * d), angle + sign * d, at(dist * math.cos(d), angle), at(dist, angle + sign * d)
 
     cmds, outline, edges, corners = [], [], [], []
-    pos = [None]
+    pos, num = [None], n4 if fine else n2
 
     def start(p):
-        cmds.append(f"M{n2(p[0])} {n2(p[1])}")
+        cmds.append(f"M{num(p[0])} {num(p[1])}")
         outline.append(p)
         pos[0] = p
 
     def line(p):
         if math.dist(pos[0], p) > 1:
             edges.append((pos[0], p, shape.get("id")))
-        cmds.append(f"L{n2(p[0])} {n2(p[1])}")
+        cmds.append(f"L{num(p[0])} {num(p[1])}")
         outline.append(p)
         pos[0] = p
 
@@ -170,7 +184,10 @@ def arc_band(shape, warnings):
         delta = (math.atan2(p[1] - c[1], p[0] - c[0]) - b0) % (2 * math.pi)
         if not sweep:
             delta -= 2 * math.pi
-        cmds.append(f"A{n2(rad)} {n2(rad)} 0 {1 if abs(delta) > math.pi else 0} {sweep} {n2(p[0])} {n2(p[1])}")
+        if fine and not fillet:
+            cmds.append(short_arcs(c, rad, rad, 0, b0, b0 + delta))
+        else:
+            cmds.append(f"A{num(rad)} {num(rad)} 0 {1 if abs(delta) > math.pi else 0} {sweep} {num(p[0])} {num(p[1])}")
         outline.extend((c[0] + rad * math.cos(b0 + delta * i / 60), c[1] + rad * math.sin(b0 + delta * i / 60))
                        for i in range(1, 61))
         if fillet:
@@ -219,21 +236,24 @@ def shape_kind(shape):
     return "polygon"
 
 
-def render_shape(shape, warnings, sid=None):
-    """dict(d, corners, edges, outline, holes, curves, evenodd) for any shape type."""
+def render_shape(shape, warnings, sid=None, fine=False):
+    """dict(d, corners, edges, outline, holes, curves, evenodd) for any shape type.
+    fine: path data for a moving shape, more decimals and no arc longer than 90 degrees."""
     sid = sid or shape.get("id", "shape")
     kind = shape_kind(shape)
     curves = []
     if kind == "polygon":
-        d, corners, edges, outline = round_polygon(dict(shape, id=sid), warnings)
+        d, corners, edges, outline = round_polygon(dict(shape, id=sid), warnings, fine)
     elif kind == "arc":
-        d, corners, edges, outline = arc_band(dict(shape, id=sid), warnings)
+        d, corners, edges, outline = arc_band(dict(shape, id=sid), warnings, fine)
         curves += [("circle", tuple(shape["center"]), shape[key], "part", shape["from"], shape["to"])
                    for key in ("r", "inner")]            # part of a circle: the angles say which part
     elif kind == "circle":
         (cx, cy), r = shape["center"], shape["r"]
         d = (f"M{n2(cx - r)} {n2(cy)}A{n2(r)} {n2(r)} 0 1 0 {n2(cx + r)} {n2(cy)}"
              f"A{n2(r)} {n2(r)} 0 1 0 {n2(cx - r)} {n2(cy)}Z")
+        if fine:
+            d = f"M{n4(cx + r)} {n4(cy)}{short_arcs((cx, cy), r, r, 0, 0, 2 * math.pi)}Z"
         outline = [(cx + r * math.cos(k * math.pi / 90), cy + r * math.sin(k * math.pi / 90)) for k in range(180)]
         corners, edges = [], []
         curves.append(("circle", (cx, cy), r))
@@ -242,6 +262,8 @@ def render_shape(shape, warnings, sid=None):
         a, b = geom.ellipse_point(c, rx, ry, rot, 0), geom.ellipse_point(c, rx, ry, rot, math.pi)
         d = (f"M{n2(a[0])} {n2(a[1])}A{n2(rx)} {n2(ry)} {n2(rot)} 1 1 {n2(b[0])} {n2(b[1])}"
              f"A{n2(rx)} {n2(ry)} {n2(rot)} 1 1 {n2(a[0])} {n2(a[1])}Z")
+        if fine:
+            d = f"M{n4(a[0])} {n4(a[1])}{short_arcs(c, rx, ry, rot, 0, 2 * math.pi)}Z"
         outline = [geom.ellipse_point(c, rx, ry, rot, k * math.pi / 90) for k in range(180)]
         corners, edges = [], []
         curves.append(("ellipse", c, rx, ry, rot))
@@ -249,7 +271,7 @@ def render_shape(shape, warnings, sid=None):
         raise SystemExit(f"{sid}: unknown shape type {kind}")
     holes = []
     for k, h in enumerate(shape.get("holes", [])):
-        hr = render_shape(dict(h, holes=[]), warnings, f"{sid}-hole{k}")
+        hr = render_shape(dict(h, holes=[]), warnings, f"{sid}-hole{k}", fine)
         d += hr["d"]
         corners += hr["corners"]
         edges += hr["edges"]
